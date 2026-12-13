@@ -3,7 +3,7 @@
 - **Date** : 2026-12-02
 - **Auteurs** : Alexy (D), Florian (A), Riad (B), Gobigan (C)
 - **Statut** : adoptée
-- **Commits** : —
+- **Commits** : fca66ea
 
 ## 1. Contexte
 
