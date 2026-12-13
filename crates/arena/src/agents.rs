@@ -21,7 +21,11 @@ impl Machine for Idler {
 /// Un récolteur simple. À chaque tour, dans cet ordre :
 /// 1. s'il a peu d'énergie et porte des ressources, il en mange ;
 /// 2. sinon, s'il est sur une ressource, il la ramasse ;
-/// 3. sinon, il se déplace vers une ressource voisine, ou au hasard vers une case libre.
+/// 3. sinon, il se déplace vers une ressource voisine ;
+/// 4. sinon, s'il lui reste au moins 50 d'énergie, il part dans une direction au hasard ; en dessous, il attend
+///    pour économiser son énergie (un déplacement coûte 1 d'énergie en plus de celle du tour).
+///
+/// C'est la même stratégie que `agents/harvester.pbc`.
 pub struct Harvester;
 
 impl Machine for Harvester {
@@ -51,30 +55,22 @@ fn sense(env: &mut dyn Environment, k: u8) -> i64 {
     env.sense(k).unwrap_or(0)
 }
 
-/// Choisit une direction de déplacement (0 nord, 1 est, 2 sud, 3 ouest), ou `None` si l'agent est coincé.
+/// Choisit une direction de déplacement (0 nord, 1 est, 2 sud, 3 ouest), ou `None` pour rester sur place.
 fn choose_direction(env: &mut dyn Environment) -> Option<i64> {
-    // Une direction est bloquée par un mur, le bord (`SENSE 8`) ou l'autre agent (`SENSE 13`).
-    let blocked = sense(env, 8) | sense(env, 13);
+    // 1. Une case voisine porte une ressource (`SENSE 9`) : on y va. On teste nord, est, sud puis ouest.
     let food = sense(env, 9);
-
-    // 1. Une direction libre qui mène à une ressource.
     for dir in 0..4 {
-        let bit = 1 << dir;
-        if blocked & bit == 0 && food & bit != 0 {
+        if food & (1 << dir) != 0 {
             return Some(dir);
         }
     }
 
-    // 2. Sinon, une direction libre tirée au hasard.
-    let mut free = Vec::new();
-    for dir in 0..4 {
-        if blocked & (1 << dir) == 0 {
-            free.push(dir);
-        }
-    }
-    if free.is_empty() {
+    // 2. Rien en vue et peu d'énergie : on reste sur place pour l'économiser.
+    if sense(env, 2) < 50 {
         return None;
     }
-    let index = env.rand().rem_euclid(free.len() as i64) as usize;
-    free.get(index).copied()
+
+    // 3. Sinon, une direction au hasard. `& 3` garde les deux derniers bits du tirage : un nombre de 0 à 3.
+    // Si la case est un mur ou le bord, le déplacement échoue simplement.
+    Some(env.rand() & 3)
 }

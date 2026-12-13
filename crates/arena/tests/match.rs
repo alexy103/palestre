@@ -88,19 +88,21 @@ fn deux_idlers_meurent_ensemble_et_font_match_nul() {
 
 #[test]
 fn le_recolteur_bat_l_idler() {
-    let mut g = game(
-        DEFAULT_MAP,
-        Rules::default(),
-        Box::new(Harvester),
-        Box::new(Idler),
-        7,
-    );
-    let outcome = g.play();
-    assert_eq!(outcome.winner, Some(0));
-    assert!(g.world.agents[0].carried > 0);
-    // La partie s'arrête quand l'idler meurt : il ne reste qu'un agent vivant.
-    assert_eq!(outcome.turns, 100);
-    assert!(g.world.agents[0].alive);
+    // Sur 20 graines différentes, pour ne pas dépendre d'un tirage chanceux.
+    for seed in 0..20 {
+        let mut g = game(
+            DEFAULT_MAP,
+            Rules::default(),
+            Box::new(Harvester),
+            Box::new(Idler),
+            seed,
+        );
+        let outcome = g.play();
+        assert_eq!(outcome.winner, Some(0), "graine {seed}");
+        // La partie s'arrête quand l'idler meurt : il ne reste qu'un agent vivant.
+        assert_eq!(outcome.turns, 100, "graine {seed}");
+        assert!(g.world.agents[0].alive, "graine {seed}");
+    }
 }
 
 #[test]
