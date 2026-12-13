@@ -26,3 +26,4 @@ On ne réécrit pas une décision : on la passe en `révisée` ou `abandonnée` 
 |---|---|---|
 | [D-001](D-001-structure-workspace.md) | Structure du workspace et CI | adoptée |
 | [D-002](D-002-directives-agents-ia.md) | Directives communes pour les agents IA | adoptée |
+| [D-003](D-003-banc-de-conformite.md) | Banc de conformité sur le corpus | adoptée |

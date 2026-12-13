@@ -1,0 +1,15 @@
+[package]
+name = "conformance"
+description = "Banc de conformité : rejoue les cas du corpus contre n'importe quel exécuteur PBC"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

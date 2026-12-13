@@ -23,11 +23,13 @@ Ne devine jamais une règle : si la spécification ne tranche pas, dis-le.
 | `crates/pbc` | chargeur, validation, décodage | annexe A | Florian (A) |
 | `crates/vm` | moteur : pile, mémoire, gaz, fautes | annexes B, D | Riad (B) |
 | `crates/exec` | serveur du protocole d'exécution distante | annexe K | Gobigan (C) |
-| `crates/arena` | arène, tours, matches ; tests du corpus | annexe E | Alexy (D) |
+| `crates/arena` | arène, tours, matches | annexe E | Alexy (D) |
+| `crates/conformance` | banc de tests : rejoue le corpus contre un exécuteur | `corpus/FORMAT.md` | Alexy (D) |
 | `crates/palestre` | binaire CLI (`exec`, `run`, `asm`, `disasm`, `match`) | — | commun |
 
 Les règles propres à un crate sont dans le commentaire `//!` en tête de son `lib.rs` (ou `main.rs`) : lis-le avant d'y
 travailler. Dépendances autorisées : `pbc` → `vm` → `exec` / `arena`. Ne crée pas de dépendance dans l'autre sens.
+`conformance` ne dépend d'aucun crate du projet : les machines s'y branchent par des adaptateurs.
 
 ## Interdits (sujet §3) — non négociables
 

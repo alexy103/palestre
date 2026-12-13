@@ -10,6 +10,7 @@ Machine à agents déterministe `PBC v1` — projet Rust ESGI M2.
 | `crates/vm` | moteur d'exécution : pile, mémoire, gaz, fautes | annexes B, D |
 | `crates/exec` | serveur du protocole d'exécution distante | annexe K |
 | `crates/arena` | arène locale : monde, tours, matches | annexe E |
+| `crates/conformance` | banc de tests : rejoue les cas de `corpus/` | `corpus/FORMAT.md` |
 | `crates/palestre` | binaire CLI | — |
 
 Les décisions d'architecture sont dans [`journal/`](journal/README.md).
