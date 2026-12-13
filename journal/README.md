@@ -1,0 +1,28 @@
+# Journal de décisions (ADR)
+
+Un fichier par décision : `D-NNN-intitule.md`. Commité **avant ou avec** le code qu'il motive (§4).
+On ne réécrit pas une décision : on la passe en `révisée` ou `abandonnée` et on dit ce qui l'a fait tomber.
+
+## Modèle
+
+```markdown
+# D-NNN — Titre
+
+- **Date** : AAAA-MM-JJ
+- **Auteurs** : A, B, C, D
+- **Statut** : proposée | adoptée | révisée | abandonnée
+- **Commits** : abc1234, …
+
+## 1. Contexte
+## 2. Options envisagées
+## 3. Ce que l'assistant IA a proposé
+## 4. Ce que nous avons décidé, et pourquoi
+## 5. Ce qui nous ferait changer d'avis
+```
+
+## Index
+
+| ID | Titre | Statut |
+|---|---|---|
+| [D-001](D-001-structure-workspace.md) | Structure du workspace et CI | adoptée |
+| [D-002](D-002-directives-agents-ia.md) | Directives communes pour les agents IA | adoptée |

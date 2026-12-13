@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  fmt:
+    name: Formatage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Tests (${{ matrix.os }})
+    # Le déterminisme (invariant 1) doit tenir sur toute machine : on teste Linux, Windows et macOS.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
+  interdits:
+    name: Contraintes du sujet (§3)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pas d'async ni de dépendance interdite
+        run: |
+          if grep -rnE '\basync[[:space:]]+(fn|move|\{)|\.await\b' --include='*.rs' crates/; then
+            echo "::error::async/await interdit (§3)"; exit 1
+          fi
+          if grep -nE '^name = "(tokio|futures|async-std|wasmi|wasmtime|rhai|revm|mlua|pest|nom|lalrpop|chumsky)"$' Cargo.lock; then
+            echo "::error::dépendance interdite (§3)"; exit 1
+          fi

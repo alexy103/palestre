@@ -1,0 +1,15 @@
+[package]
+name = "arena"
+description = "Arène locale : monde, tours, SENSE/ACT et fin de partie (annexe E)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+pbc.workspace = true
+vm.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

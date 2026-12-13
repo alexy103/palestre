@@ -1,0 +1,2 @@
+# Les programmes du corpus sont binaires : git ne doit jamais toucher à leurs octets.
+*.pbc binary

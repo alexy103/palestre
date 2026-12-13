@@ -1,0 +1,17 @@
+[package]
+name = "palestre"
+description = "CLI palestre : exec, run, asm, disasm, match"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+pbc.workspace = true
+vm.workspace = true
+exec.workspace = true
+arena.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true

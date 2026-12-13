@@ -1,0 +1,17 @@
+[package]
+name = "exec"
+description = "Exécuteur distant : serveur TCP du protocole de l'annexe K"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+pbc.workspace = true
+vm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

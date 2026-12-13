@@ -1,0 +1,5 @@
+# unwrap/expect/panic tolérés uniquement dans les tests (§3).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

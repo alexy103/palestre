@@ -1,0 +1,14 @@
+[package]
+name = "vm"
+description = "Moteur d'exécution PBC : pile, mémoire, gaz, fautes (annexes B et D)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+pbc.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
