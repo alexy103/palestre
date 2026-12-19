@@ -24,15 +24,17 @@ agents écrits en Rust, qui prennent exactement les mêmes décisions.
 
 À chaque tour : `HALT`, c'est-à-dire « fin du tour ». Il ne fait rien.
 
-## `harvester.pbc` — le récolteur (138 octets, dont 126 de code)
+## `harvester.pbc` — le récolteur (127 octets, dont 115 de code)
 
 ### Sa stratégie, à chaque tour
 
 1. Énergie sous 30 et des ressources sur lui → il en **mange** 2.
 2. Sinon, une ressource sous lui → il la **ramasse**.
 3. Sinon, une ressource sur une case voisine → il **y va**.
-4. Sinon, énergie d'au moins 50 → il part dans une **direction au hasard** ; en dessous, il **attend** pour
-   économiser son énergie.
+4. Sinon → il part dans une **direction au hasard**.
+
+Cette stratégie ne cherche pas à gagner à coup sûr (D-006) : un déplacement coûte de l'énergie, et selon les tirages
+de `RAND` le récolteur s'épuise parfois avant l'`idler`.
 
 ### Comment lire le code
 
@@ -70,40 +72,34 @@ Un saut atterrit toujours sur un `JUMPDEST` (B.4). Son décalage se compte depui
 | 37 | `04` | `DUP` | copie du masque |
 | 38 | `02 00 01` | `PUSHI16 1` | |
 | 41 | `24` | `AND` | ressource au nord ? |
-| 42 | `42 00 2B` | `JNZ north` | oui → 45 + 43 = 88 |
+| 42 | `42 00 22` | `JNZ north` | oui → 45 + 34 = 79 |
 | 45 | `04` | `DUP` | |
 | 46 | `02 00 02` | `PUSHI16 2` | |
 | 49 | `24` | `AND` | à l'est ? |
-| 50 | `42 00 2C` | `JNZ east` | 53 + 44 = 97 |
+| 50 | `42 00 23` | `JNZ east` | 53 + 35 = 88 |
 | 53 | `04` | `DUP` | |
 | 54 | `02 00 04` | `PUSHI16 4` | |
 | 57 | `24` | `AND` | au sud ? |
-| 58 | `42 00 2D` | `JNZ south` | 61 + 45 = 106 |
+| 58 | `42 00 24` | `JNZ south` | 61 + 36 = 97 |
 | 61 | `04` | `DUP` | |
 | 62 | `02 00 08` | `PUSHI16 8` | |
 | 65 | `24` | `AND` | à l'ouest ? |
-| 66 | `42 00 2E` | `JNZ west` | 69 + 46 = 115 |
-| | | **Règle 4 : hasard ou repos** | |
+| 66 | `42 00 25` | `JNZ west` | 69 + 37 = 106 |
+| | | **Règle 4 : au hasard** | |
 | 69 | `03` | `DROP` | on jette le masque |
-| 70 | `60 02` | `SENSE 2` | mon énergie |
-| 72 | `02 00 32` | `PUSHI16 50` | |
-| 75 | `21` | `LT` | énergie < 50 ? |
-| 76 | `42 00 2D` | `JNZ rest` | oui → on attend (79 + 45 = 124) |
-| 79 | `70` | `RAND` | un nombre au hasard |
-| 80 | `02 00 03` | `PUSHI16 3` | |
-| 83 | `24` | `AND` | garde un nombre de 0 à 3 : la direction |
+| 70 | `70` | `RAND` | un nombre au hasard |
+| 71 | `02 00 03` | `PUSHI16 3` | |
+| 74 | `24` | `AND` | garde un nombre de 0 à 3 : la direction |
+| 75 | `61 00` | `ACT 0` | `MOVE` |
+| 77 | `03` | `DROP` | |
+| 78 | `00` | `HALT` | |
+| | | **Les quatre déplacements** | |
+| 79 | `43` | `north: JUMPDEST` | |
+| 80 | `03` | `DROP` | on jette le masque |
+| 81 | `02 00 00` | `PUSHI16 0` | direction nord |
 | 84 | `61 00` | `ACT 0` | `MOVE` |
 | 86 | `03` | `DROP` | |
 | 87 | `00` | `HALT` | |
-| | | **Les quatre déplacements** | |
-| 88 | `43` | `north: JUMPDEST` | |
-| 89 | `03` | `DROP` | on jette le masque |
-| 90 | `02 00 00` | `PUSHI16 0` | direction nord |
-| 93 | `61 00` | `ACT 0` | `MOVE` |
-| 95 | `03` | `DROP` | |
-| 96 | `00` | `HALT` | |
-| 97–105 | | `east:` | même bloc, direction `1` |
-| 106–114 | | `south:` | même bloc, direction `2` |
-| 115–123 | | `west:` | même bloc, direction `3` |
-| 124 | `43` | `rest: JUMPDEST` | |
-| 125 | `00` | `HALT` | on ne fait rien ce tour |
+| 88–96 | | `east:` | même bloc, direction `1` |
+| 97–105 | | `south:` | même bloc, direction `2` |
+| 106–114 | | `west:` | même bloc, direction `3` |

@@ -87,8 +87,8 @@ fn deux_idlers_meurent_ensemble_et_font_match_nul() {
 }
 
 #[test]
-fn le_recolteur_bat_l_idler() {
-    // Sur 20 graines différentes, pour ne pas dépendre d'un tirage chanceux.
+fn un_match_recolteur_contre_idler_se_deroule_jusqu_au_bout() {
+    // Le vainqueur dépend des tirages de `RAND` (D-006) : on vérifie le déroulement, pas le résultat.
     for seed in 0..20 {
         let mut g = game(
             DEFAULT_MAP,
@@ -97,11 +97,19 @@ fn le_recolteur_bat_l_idler() {
             Box::new(Idler),
             seed,
         );
+        let resources_before = g.world.resources_left();
         let outcome = g.play();
-        assert_eq!(outcome.winner, Some(0), "graine {seed}");
-        // La partie s'arrête quand l'idler meurt : il ne reste qu'un agent vivant.
-        assert_eq!(outcome.turns, 100, "graine {seed}");
-        assert!(g.world.agents[0].alive, "graine {seed}");
+
+        // La partie se termine, au plus tard quand l'idler meurt d'épuisement (tour 100).
+        assert!(outcome.turns <= 100, "graine {seed}");
+        // Aucun des deux agents ne faute.
+        assert!(g.log.iter().all(|r| r.fault.is_none()), "graine {seed}");
+        // Le récolteur a bien ramassé quelque chose : le plateau s'est vidé en partie.
+        let took = g.log.iter().any(|r| {
+            r.agent == 0 && matches!(&r.act, Some(a) if a.kind == ActionKind::Take && a.ok)
+        });
+        assert!(took, "graine {seed}");
+        assert!(g.world.resources_left() < resources_before, "graine {seed}");
     }
 }
 

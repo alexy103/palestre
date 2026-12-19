@@ -2,8 +2,8 @@
 
 - **Date** : 2026-12-13
 - **Auteurs** : Alexy (D)
-- **Statut** : proposée
-- **Commits** : —
+- **Statut** : adoptée
+- **Commits** : 1fdf9b4 (première version), version simple : à venir
 
 ## 1. Contexte
 
@@ -47,9 +47,23 @@ sur le `.pbc` : sur 50 parties, ils prennent exactement les mêmes décisions.
 
 ## 4. Ce que nous avons décidé, et pourquoi
 
-_À compléter après relecture de `agents/README.md`._
+- **Octets écrits à la main**, expliqués ligne par ligne dans `agents/README.md` : pas d'outil à maintenir, et
+  l'équipe a choisi de ne viser aucun bonus (comme l'assembleur) tant que le socle n'est pas terminé.
+- **Stratégie simple (sans repos)** : le sujet ne demande pas que le récolteur gagne, seulement une démonstration où
+  les tours se déroulent, le plateau se met à jour et la partie se termine. Nous avons préféré le code le plus court,
+  donc le plus facile à expliquer à l'oral, à une victoire garantie. Le récolteur bat l'`idler` environ une partie sur
+  deux (27 sur 50), sans aucune faute.
+
+**Révision du 2026-12-19.** Une première version (commit `1fdf9b4`) ajoutait une règle « rester sur place sous 50
+d'énergie », qui faisait gagner le récolteur 50 fois sur 50. Nous l'avons retirée pour la raison ci-dessus. En
+conséquence, le test `le_recolteur_bat_l_idler` a été remplacé par
+`un_match_recolteur_contre_idler_se_deroule_jusqu_au_bout`, qui vérifie sur 20 graines le déroulement du match
+(terminaison, absence de faute, ressources ramassées) et non son vainqueur. Le récolteur Rust de
+`crates/arena/src/agents.rs` suit la même stratégie et prend les mêmes décisions que le `.pbc`.
 
 ## 5. Ce qui nous ferait changer d'avis
 
-_À compléter._ Pistes : un décalage de saut faux révélé par la VM (il faudrait alors un assembleur pour ne plus calculer
-à la main) ; une carte ou une énergie initiale différentes à la soutenance, qui remettraient en cause le seuil de 50.
+- Si la VM révèle un décalage de saut faux : calculer les octets à la main devient trop risqué, et un assembleur
+  (bonus) se justifierait.
+- Si le jury attend une démonstration où l'agent mobile gagne de façon reproductible : on remettrait la règle de
+  repos (5 instructions, déjà testée).
