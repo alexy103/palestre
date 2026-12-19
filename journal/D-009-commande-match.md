@@ -3,7 +3,7 @@
 - **Date** : 2026-12-19
 - **Auteurs** : Alexy (D)
 - **Statut** : adoptée
-- **Commits** : —
+- **Commits** : 88ff50c
 
 ## 1. Contexte
 
