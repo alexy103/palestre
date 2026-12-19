@@ -27,4 +27,5 @@ On ne réécrit pas une décision : on la passe en `révisée` ou `abandonnée` 
 | [D-001](D-001-structure-workspace.md) | Structure du workspace et CI | adoptée |
 | [D-002](D-002-directives-agents-ia.md) | Directives communes pour les agents IA | adoptée |
 | [D-003](D-003-banc-de-conformite.md) | Banc de conformité sur le corpus | adoptée |
-| [D-007](D-007-architecture-du-serveur.md) | Architecture du serveur d'exécution (`exec`) | proposée |
+| [D-007](D-007-architecture-du-serveur.md) | Architecture du serveur d'exécution (`exec`) | adoptée |
+| [D-008](D-008-trame-du-protocole.md) | La trame du protocole d'exécution (K.2) | adoptée |
