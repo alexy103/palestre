@@ -22,7 +22,7 @@ pub use case::{
     ExpectedExec, ExpectedResult, SenseAnswer, load_corpus,
 };
 pub use replay::{
-    Call, CallView, CaseReport, Divergence, Environment, Executor, Load, Outcome, Reply, replay,
+    Call, CaseReport, Divergence, Environment, Executor, Load, Outcome, Reply, replay,
 };
 
 /// Nombre de cellules de la mémoire d'un agent (B.1).
