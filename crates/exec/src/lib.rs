@@ -11,3 +11,5 @@
 //!   fermée proprement.
 //! - `serde` / `serde_json` restent dans ce crate, jamais dans la boucle de la VM.
 #![forbid(unsafe_code)]
+
+pub mod frame;
