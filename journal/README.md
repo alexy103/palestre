@@ -30,3 +30,4 @@ On ne réécrit pas une décision : on la passe en `révisée` ou `abandonnée` 
 | [D-004](D-004-mise-en-place-du-monde.md) | Mise en place du monde de l'arène | adoptée |
 | [D-005](D-005-architecture-de-l-arene.md) | Architecture de l'arène et frontière avec la machine | adoptée |
 | [D-006](D-006-agents-pbc-de-demonstration.md) | Agents `.pbc` de démonstration | adoptée |
+| [D-009](D-009-commande-match.md) | Commande `palestre match` | adoptée |
