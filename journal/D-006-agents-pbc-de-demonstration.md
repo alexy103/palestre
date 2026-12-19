@@ -3,7 +3,7 @@
 - **Date** : 2026-12-13
 - **Auteurs** : Alexy (D)
 - **Statut** : adoptée
-- **Commits** : 1fdf9b4 (première version), version simple : à venir
+- **Commits** : 1fdf9b4 (première version), b0e3afd (version simple)
 
 ## 1. Contexte
 
