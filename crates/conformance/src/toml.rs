@@ -1,15 +1,11 @@
-//! Lecteur TOML minimal, écrit à la main (D-003) : il couvre le sous-ensemble utilisé par les `case.toml` du
-//! corpus, et rien de plus.
+//! Lecteur TOML minimal, écrit à la main (D-003). Il ne lit que ce dont les `case.toml` du corpus ont besoin :
 //!
-//! Pris en charge :
-//! - une paire `clé = valeur` par ligne, clés nues (`budget`, `0`, `sense`…) ;
-//! - les en-têtes de tableau de tables `[[nom]]` ;
-//! - les valeurs : chaîne `"…"` (échappements `\"`, `\\`, `\n`, `\t`), entier signé, `true` / `false`,
-//!   tableau `[…]` et table en ligne `{ … }`, imbriqués, **sur une seule ligne** ;
+//! - une paire `clé = valeur` par ligne (clés simples : `budget`, `mem`, `0`, `200`…) ;
+//! - les en-têtes `[[exec]]`, qui commencent une nouvelle exécution ;
+//! - les valeurs : texte `"…"`, entier, `true` / `false`, tableau `[…]`, table `{ … }`, sur une seule ligne ;
 //! - les commentaires `#` et les lignes vides.
 //!
-//! Tout le reste (tables `[nom]`, chaînes multilignes, flottants, dates…) est refusé par une erreur, jamais
-//! ignoré en silence.
+//! Tout le reste est refusé par une erreur qui donne le numéro de ligne : un cas mal lu en silence serait pire.
 
 use thiserror::Error;
 
@@ -20,11 +16,11 @@ pub enum Value {
     Int(i64),
     Bool(bool),
     Array(Vec<Value>),
-    /// Table : liste ordonnée de paires `(clé, valeur)`.
+    /// Une table : des paires (clé, valeur), dans l'ordre du fichier.
     Table(Vec<(String, Value)>),
 }
 
-/// Erreur de lecture, avec le numéro de ligne (à partir de 1).
+/// Erreur de lecture, avec le numéro de ligne (la première ligne est la ligne 1).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("ligne {line} : {message}")]
 pub struct ParseError {
@@ -32,129 +28,161 @@ pub struct ParseError {
     pub message: String,
 }
 
-/// Lit un document complet et rend sa table racine.
+/// Lit un document et rend sa table principale.
 ///
-/// Chaque `[[nom]]` ajoute une nouvelle table au tableau `nom` de la racine ; les paires qui suivent vont dans
-/// cette table, jusqu'au prochain en-tête.
+/// Chaque `[[nom]]` ajoute une nouvelle table dans le tableau `nom` ; les paires qui suivent vont dans cette
+/// table, jusqu'au prochain `[[…]]`.
 pub fn parse(text: &str) -> Result<Vec<(String, Value)>, ParseError> {
     let mut root: Vec<(String, Value)> = Vec::new();
-    // Nom du tableau de tables en cours de remplissage, s'il y en a un.
-    let mut current: Option<String> = None;
+    // Le `[[nom]]` en cours, s'il y en a un.
+    let mut current_section: Option<String> = None;
 
-    for (index, raw) in text.lines().enumerate() {
-        let line = index + 1;
-        let err = |message: &str| ParseError {
-            line,
-            message: message.to_string(),
-        };
-        let mut cur = Cursor::new(raw);
-        cur.skip_spaces();
-        if cur.at_end_or_comment() {
-            continue;
-        }
-
-        if cur.eat_str("[[") {
-            let name = cur
-                .key()
-                .ok_or_else(|| err("nom de tableau attendu après `[[`"))?;
-            if !cur.eat_str("]]") {
-                return Err(err("`]]` attendu"));
+    for (index, line) in text.lines().enumerate() {
+        let line_number = index + 1;
+        match parse_line(line, &mut root, &mut current_section) {
+            Ok(()) => {}
+            Err(message) => {
+                return Err(ParseError {
+                    line: line_number,
+                    message,
+                });
             }
-            cur.expect_line_end().map_err(|m| err(&m))?;
-            push_array_table(&mut root, &name).map_err(|m| err(&m))?;
-            current = Some(name);
-            continue;
         }
-        if cur.peek() == Some('[') {
-            return Err(err("les tables `[nom]` ne sont pas prises en charge"));
-        }
-
-        let key = cur.key().ok_or_else(|| err("clé attendue"))?;
-        cur.skip_spaces();
-        if !cur.eat('=') {
-            return Err(err("`=` attendu après la clé"));
-        }
-        let value = cur.value().map_err(|m| err(&m))?;
-        cur.expect_line_end().map_err(|m| err(&m))?;
-
-        let target = match &current {
-            None => &mut root,
-            Some(name) => last_array_table(&mut root, name).map_err(|m| err(&m))?,
-        };
-        if target.iter().any(|(k, _)| *k == key) {
-            return Err(err(&format!("clé `{key}` définie deux fois")));
-        }
-        target.push((key, value));
     }
     Ok(root)
 }
 
-/// Ajoute une table vide au tableau `name` de la racine (en le créant au besoin).
-fn push_array_table(root: &mut Vec<(String, Value)>, name: &str) -> Result<(), String> {
-    match root.iter_mut().find(|(k, _)| k == name) {
-        Some((_, Value::Array(items))) => {
-            items.push(Value::Table(Vec::new()));
-            Ok(())
-        }
-        Some(_) => Err(format!(
-            "`{name}` existe déjà et n'est pas un tableau de tables"
-        )),
-        None => {
-            root.push((
-                name.to_string(),
-                Value::Array(vec![Value::Table(Vec::new())]),
-            ));
-            Ok(())
-        }
+/// Traite une ligne du document.
+fn parse_line(
+    line: &str,
+    root: &mut Vec<(String, Value)>,
+    current_section: &mut Option<String>,
+) -> Result<(), String> {
+    let mut cursor = Cursor::new(line);
+    cursor.skip_spaces();
+
+    // Ligne vide ou commentaire : rien à faire.
+    if cursor.at_end_of_line() {
+        return Ok(());
     }
+
+    // En-tête `[[nom]]`.
+    if cursor.eat_text("[[") {
+        let name = cursor.read_key()?;
+        if !cursor.eat_text("]]") {
+            return Err("`]]` attendu".to_string());
+        }
+        cursor.expect_end_of_line()?;
+        start_section(root, &name)?;
+        *current_section = Some(name);
+        return Ok(());
+    }
+    if cursor.peek() == Some('[') {
+        return Err("les tables `[nom]` ne sont pas prises en charge".to_string());
+    }
+
+    // Paire `clé = valeur`.
+    let key = cursor.read_key()?;
+    cursor.skip_spaces();
+    if !cursor.eat('=') {
+        return Err("`=` attendu après la clé".to_string());
+    }
+    let value = cursor.read_value()?;
+    cursor.expect_end_of_line()?;
+
+    // La paire va dans la section en cours, ou dans la table principale s'il n'y en a pas.
+    let table = match current_section {
+        Some(name) => last_table_of_section(root, name)?,
+        None => root,
+    };
+    insert(table, key, value)
 }
 
-/// Rend la dernière table du tableau `name`.
-fn last_array_table<'a>(
+/// Ajoute une paire à une table, en refusant une clé déjà présente.
+fn insert(table: &mut Vec<(String, Value)>, key: String, value: Value) -> Result<(), String> {
+    for (existing, _) in table.iter() {
+        if *existing == key {
+            return Err(format!("clé `{key}` définie deux fois"));
+        }
+    }
+    table.push((key, value));
+    Ok(())
+}
+
+/// `[[nom]]` : ajoute une table vide dans le tableau `nom` (en le créant si besoin).
+fn start_section(root: &mut Vec<(String, Value)>, name: &str) -> Result<(), String> {
+    for (key, value) in root.iter_mut() {
+        if key == name {
+            return match value {
+                Value::Array(items) => {
+                    items.push(Value::Table(Vec::new()));
+                    Ok(())
+                }
+                _ => Err(format!(
+                    "`{name}` existe déjà et n'est pas une liste de tables"
+                )),
+            };
+        }
+    }
+    root.push((
+        name.to_string(),
+        Value::Array(vec![Value::Table(Vec::new())]),
+    ));
+    Ok(())
+}
+
+/// La dernière table du tableau `nom` : celle que remplit la section en cours.
+fn last_table_of_section<'a>(
     root: &'a mut [(String, Value)],
     name: &str,
 ) -> Result<&'a mut Vec<(String, Value)>, String> {
-    match root.iter_mut().find(|(k, _)| k == name) {
-        Some((_, Value::Array(items))) => match items.last_mut() {
-            Some(Value::Table(table)) => Ok(table),
-            _ => Err(format!("`{name}` ne se termine pas par une table")),
-        },
-        _ => Err(format!("tableau `{name}` introuvable")),
+    for (key, value) in root.iter_mut() {
+        if key == name {
+            if let Value::Array(items) = value {
+                if let Some(Value::Table(table)) = items.last_mut() {
+                    return Ok(table);
+                }
+            }
+        }
     }
+    Err(format!("section `{name}` introuvable"))
 }
 
-/// Curseur sur les caractères d'une ligne.
+/// Un curseur qui avance caractère par caractère dans une ligne.
 struct Cursor {
     chars: Vec<char>,
-    pos: usize,
+    position: usize,
 }
 
 impl Cursor {
-    fn new(line: &str) -> Self {
+    fn new(line: &str) -> Cursor {
         Cursor {
             chars: line.chars().collect(),
-            pos: 0,
+            position: 0,
         }
     }
 
+    /// Le caractère courant, sans avancer.
     fn peek(&self) -> Option<char> {
-        self.chars.get(self.pos).copied()
+        self.chars.get(self.position).copied()
     }
 
+    /// Avance d'un caractère si c'est `c`, et dit si c'était le cas.
     fn eat(&mut self, c: char) -> bool {
         if self.peek() == Some(c) {
-            self.pos += 1;
+            self.position += 1;
             true
         } else {
             false
         }
     }
 
-    fn eat_str(&mut self, s: &str) -> bool {
-        let start = self.pos;
-        for c in s.chars() {
+    /// Avance sur tout `text` s'il est là ; sinon ne bouge pas.
+    fn eat_text(&mut self, text: &str) -> bool {
+        let start = self.position;
+        for c in text.chars() {
             if !self.eat(c) {
-                self.pos = start;
+                self.position = start;
                 return false;
             }
         }
@@ -162,112 +190,123 @@ impl Cursor {
     }
 
     fn skip_spaces(&mut self) {
-        while matches!(self.peek(), Some(' ' | '\t')) {
-            self.pos += 1;
+        while self.peek() == Some(' ') || self.peek() == Some('\t') {
+            self.position += 1;
         }
     }
 
-    fn at_end_or_comment(&self) -> bool {
-        matches!(self.peek(), None | Some('#'))
+    /// Fin de ligne, ou début d'un commentaire ?
+    fn at_end_of_line(&self) -> bool {
+        self.peek().is_none() || self.peek() == Some('#')
     }
 
-    /// Après une valeur ou un en-tête : seuls des espaces ou un commentaire peuvent suivre.
-    fn expect_line_end(&mut self) -> Result<(), String> {
+    /// Après une valeur : seuls des espaces ou un commentaire peuvent suivre.
+    fn expect_end_of_line(&mut self) -> Result<(), String> {
         self.skip_spaces();
-        if self.at_end_or_comment() {
+        if self.at_end_of_line() {
             Ok(())
         } else {
             Err("caractères inattendus en fin de ligne".to_string())
         }
     }
 
-    /// Clé nue : lettres ASCII, chiffres, `_` et `-`.
-    fn key(&mut self) -> Option<String> {
+    /// Une clé : lettres, chiffres, `_` et `-`.
+    fn read_key(&mut self) -> Result<String, String> {
         self.skip_spaces();
-        let start = self.pos;
-        while matches!(self.peek(), Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-            self.pos += 1;
+        let mut key = String::new();
+        while let Some(c) = self.peek() {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                key.push(c);
+                self.position += 1;
+            } else {
+                break;
+            }
         }
-        if self.pos == start {
-            return None;
+        if key.is_empty() {
+            return Err("clé attendue".to_string());
         }
-        Some(self.chars.get(start..self.pos)?.iter().collect())
+        Ok(key)
     }
 
-    fn value(&mut self) -> Result<Value, String> {
+    /// Une valeur, reconnue à son premier caractère.
+    fn read_value(&mut self) -> Result<Value, String> {
         self.skip_spaces();
         match self.peek() {
-            Some('"') => self.string().map(Value::Str),
-            Some('[') => self.array(),
-            Some('{') => self.inline_table(),
-            Some('t' | 'f') => self.boolean(),
-            Some(c) if c == '-' || c == '+' || c.is_ascii_digit() => self.integer(),
+            Some('"') => self.read_string(),
+            Some('[') => self.read_array(),
+            Some('{') => self.read_table(),
+            Some('t') | Some('f') => self.read_bool(),
+            Some(c) if c == '-' || c == '+' || c.is_ascii_digit() => self.read_integer(),
             Some(c) => Err(format!("valeur inattendue commençant par `{c}`")),
             None => Err("valeur attendue".to_string()),
         }
     }
 
-    fn string(&mut self) -> Result<String, String> {
+    /// `"texte"`, avec les échappements `\"`, `\\`, `\n` et `\t`.
+    fn read_string(&mut self) -> Result<Value, String> {
         self.eat('"');
-        let mut out = String::new();
+        let mut text = String::new();
         loop {
             match self.peek() {
-                None => return Err("chaîne non terminée".to_string()),
+                None => return Err("texte non terminé".to_string()),
                 Some('"') => {
-                    self.pos += 1;
-                    return Ok(out);
+                    self.position += 1;
+                    return Ok(Value::Str(text));
                 }
                 Some('\\') => {
-                    self.pos += 1;
-                    let escaped = match self.peek() {
-                        Some('"') => '"',
-                        Some('\\') => '\\',
-                        Some('n') => '\n',
-                        Some('t') => '\t',
+                    self.position += 1;
+                    match self.peek() {
+                        Some('"') => text.push('"'),
+                        Some('\\') => text.push('\\'),
+                        Some('n') => text.push('\n'),
+                        Some('t') => text.push('\t'),
                         _ => return Err("échappement non pris en charge".to_string()),
-                    };
-                    out.push(escaped);
-                    self.pos += 1;
+                    }
+                    self.position += 1;
                 }
                 Some(c) => {
-                    out.push(c);
-                    self.pos += 1;
+                    text.push(c);
+                    self.position += 1;
                 }
             }
         }
     }
 
-    fn integer(&mut self) -> Result<Value, String> {
-        let start = self.pos;
-        if matches!(self.peek(), Some('-' | '+')) {
-            self.pos += 1;
+    /// Un entier, avec un signe éventuel ; `_` est permis entre les chiffres (`1_000`).
+    fn read_integer(&mut self) -> Result<Value, String> {
+        let mut digits = String::new();
+        if let Some(sign) = self.peek() {
+            if sign == '-' || sign == '+' {
+                digits.push(sign);
+                self.position += 1;
+            }
         }
-        while matches!(self.peek(), Some(c) if c.is_ascii_digit() || c == '_') {
-            self.pos += 1;
+        while let Some(c) = self.peek() {
+            if c.is_ascii_digit() {
+                digits.push(c);
+            } else if c != '_' {
+                break;
+            }
+            self.position += 1;
         }
-        let text: String = self
-            .chars
-            .get(start..self.pos)
-            .unwrap_or_default()
-            .iter()
-            .filter(|c| **c != '_')
-            .collect();
-        text.parse::<i64>()
-            .map(Value::Int)
-            .map_err(|_| format!("entier invalide `{text}`"))
+        match digits.parse::<i64>() {
+            Ok(n) => Ok(Value::Int(n)),
+            Err(_) => Err(format!("entier invalide `{digits}`")),
+        }
     }
 
-    fn boolean(&mut self) -> Result<Value, String> {
-        if self.eat_str("true") {
+    fn read_bool(&mut self) -> Result<Value, String> {
+        if self.eat_text("true") {
             Ok(Value::Bool(true))
-        } else if self.eat_str("false") {
+        } else if self.eat_text("false") {
             Ok(Value::Bool(false))
         } else {
             Err("`true` ou `false` attendu".to_string())
         }
     }
 
-    fn array(&mut self) -> Result<Value, String> {
+    /// `[valeur, valeur, …]`
+    fn read_array(&mut self) -> Result<Value, String> {
         self.eat('[');
         let mut items = Vec::new();
         loop {
@@ -275,7 +314,7 @@ impl Cursor {
             if self.eat(']') {
                 return Ok(Value::Array(items));
             }
-            items.push(self.value()?);
+            items.push(self.read_value()?);
             self.skip_spaces();
             if self.eat(',') {
                 continue;
@@ -287,30 +326,28 @@ impl Cursor {
         }
     }
 
-    fn inline_table(&mut self) -> Result<Value, String> {
+    /// `{ clé = valeur, clé = valeur, … }`
+    fn read_table(&mut self) -> Result<Value, String> {
         self.eat('{');
-        let mut pairs: Vec<(String, Value)> = Vec::new();
+        let mut table = Vec::new();
         loop {
             self.skip_spaces();
             if self.eat('}') {
-                return Ok(Value::Table(pairs));
+                return Ok(Value::Table(table));
             }
-            let key = self.key().ok_or("clé attendue dans la table")?;
+            let key = self.read_key()?;
             self.skip_spaces();
             if !self.eat('=') {
                 return Err("`=` attendu dans la table".to_string());
             }
-            let value = self.value()?;
-            if pairs.iter().any(|(k, _)| *k == key) {
-                return Err(format!("clé `{key}` définie deux fois"));
-            }
-            pairs.push((key, value));
+            let value = self.read_value()?;
+            insert(&mut table, key, value)?;
             self.skip_spaces();
             if self.eat(',') {
                 continue;
             }
             if self.eat('}') {
-                return Ok(Value::Table(pairs));
+                return Ok(Value::Table(table));
             }
             return Err("`,` ou `}` attendu dans la table".to_string());
         }

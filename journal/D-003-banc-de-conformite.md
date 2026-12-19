@@ -21,7 +21,7 @@ Deux contraintes :
 **Lecture de `case.toml`**
 
 1. Demander l'autorisation d'utiliser la bibliothèque `toml` : robuste, mais suspendu à une validation et contraire à
-   l'esprit « *from scratch* » du sujet.
+   l'esprit « _from scratch_ » du sujet.
 2. Écrire un petit lecteur à la main, limité au sous-ensemble utilisé par le corpus : peu de code, aucune dépendance,
    mais à étendre si un cas caché utilise une syntaxe nouvelle.
 
@@ -65,6 +65,10 @@ faute : l'interface accepte donc un refus sans faute connue.
   ne dépend ainsi pas des types de la VM.
 - Vérifié avant d'adopter : les 65 cas se chargent, l'oracle les passe tous, et chaque altération testée produit la
   divergence attendue.
+
+**Révision du 2026-12-19.** Le code du banc a été réécrit dans un style plus simple adopté entre-temps
+(`AGENTS.md`) : boucles `for` et `match` explicites au lieu de chaînes d'itérateurs et de `map_err`, lecture de
+`expected.json` par une structure simple aux champs facultatifs au lieu d'une énumération étiquetée de `serde`. Le comportement est inchangé : les mêmes tests passent.
 
 ## 5. Ce qui nous ferait changer d'avis
 
