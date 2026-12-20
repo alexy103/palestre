@@ -30,6 +30,11 @@ impl SessionId {
         }
     }
 
+    /// L'identifiant décimal d'un compteur (`"1"`, `"2"`…) : des chiffres seulement, donc toujours valide (K.4).
+    pub fn from_counter(number: u32) -> SessionId {
+        SessionId(number.to_string())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -84,6 +89,15 @@ mod tests {
             SessionId::parse("Abc").unwrap(),
             SessionId::parse("abc").unwrap()
         );
+    }
+
+    #[test]
+    fn un_compteur_donne_toujours_un_identifiant_valide() {
+        for number in [0, 1, 9, 10, 16, u32::MAX] {
+            let id = SessionId::from_counter(number);
+            assert_eq!(id.as_str(), number.to_string());
+            assert_eq!(SessionId::parse(id.as_str()).unwrap(), id);
+        }
     }
 
     #[test]
