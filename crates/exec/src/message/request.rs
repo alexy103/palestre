@@ -1,6 +1,6 @@
 //! Les messages envoyés par le client (K.3), lus tels quels : les vérifications sont dans `validate.rs`.
 //!
-//! Un champ JSON inconnu est ignoré (D-009). `SUBMIT` n'a pas de structure : son payload est le fichier `.pbc`.
+//! Un champ JSON inconnu est ignoré (D-011). `SUBMIT` n'a pas de structure : son payload est le fichier `.pbc`.
 
 use serde::Deserialize;
 

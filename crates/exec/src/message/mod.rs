@@ -1,6 +1,6 @@
 //! Les messages JSON du protocole (K.3, K.4, K.8).
 //!
-//! Cette couche est au-dessus de `frame` (D-007, D-009) : elle ne connaît pas le TCP, seulement des payloads. Elle lit
+//! Cette couche est au-dessus de `frame` (D-007, D-011) : elle ne connaît pas le TCP, seulement des payloads. Elle lit
 //! un message du client, vérifie ses champs, et écrit les messages du serveur.
 
 mod request;

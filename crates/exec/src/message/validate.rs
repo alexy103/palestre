@@ -1,7 +1,7 @@
 //! Les vérifications de K.3, K.4 et K.8, une petite fonction par règle.
 //!
 //! Chaque fonction rend le code d'erreur de K.8 qui correspond. Le gestionnaire d'`EXEC` les appelle dans l'ordre
-//! décidé par D-009 : session, session inconnue, mémoire, budget.
+//! décidé par D-011 : session, session inconnue, mémoire, budget.
 
 use vm::MEM_CELLS;
 
@@ -53,7 +53,7 @@ pub fn budget(value: i64) -> Result<u16, ProtocolError> {
     }
 }
 
-/// `SENSED` porte `value` **ou** `fault`, jamais les deux (K.3). Seule la faute `BadSensor` est acceptée (D-009).
+/// `SENSED` porte `value` **ou** `fault`, jamais les deux (K.3). Seule la faute `BadSensor` est acceptée (D-011).
 pub fn sense_answer(sensed: &Sensed) -> Result<SenseAnswer, ProtocolError> {
     match (sensed.value, sensed.fault.as_deref()) {
         (Some(value), None) => Ok(SenseAnswer::Value(value)),
