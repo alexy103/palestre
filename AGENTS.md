@@ -47,6 +47,10 @@ travailler. Dépendances autorisées : `pbc` → `vm` → `exec` / `arena`. Ne c
 
 - **Code simple et explicable.** Chaque membre doit pouvoir expliquer et modifier chaque ligne à l'oral, sans réseau.
   Préfère la solution simple à la solution élégante ; pas d'abstraction sans besoin concret.
+- **Niveau de Rust visé : celui des rustlings.** Boucles `for`, `match` et `if let` explicites plutôt que des chaînes
+  d'itérateurs (`.iter().filter().map()…`), de `let … else` ou de closures passées en paramètre ; une petite fonction
+  nommée par idée ; pas de génériques, de durées de vie ou de macros sans nécessité. Un commentaire court explique
+  chaque bloc non évident.
 - Explique tes choix au membre avec qui tu travailles, étape par étape.
 - Chaque comportement de la spécification ajouté vient avec son test (`cargo test`).
 - Ne crée jamais de branche Git sans le demander. Ne commite et ne pousse que sur demande.

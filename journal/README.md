@@ -27,6 +27,11 @@ On ne réécrit pas une décision : on la passe en `révisée` ou `abandonnée` 
 | [D-001](D-001-structure-workspace.md) | Structure du workspace et CI | adoptée |
 | [D-002](D-002-directives-agents-ia.md) | Directives communes pour les agents IA | adoptée |
 | [D-003](D-003-banc-de-conformite.md) | Banc de conformité sur le corpus | adoptée |
+| [D-004](D-004-mise-en-place-du-monde.md) | Mise en place du monde de l'arène | adoptée |
+| [D-005](D-005-architecture-de-l-arene.md) | Architecture de l'arène et frontière avec la machine | adoptée |
+| [D-006](D-006-agents-pbc-de-demonstration.md) | Agents `.pbc` de démonstration | adoptée |
 | [D-007](D-007-architecture-du-serveur.md) | Architecture du serveur d'exécution (`exec`) | adoptée |
 | [D-008](D-008-trame-du-protocole.md) | La trame du protocole d'exécution (K.2) | adoptée |
-| [D-009](D-009-messages-json.md) | Les messages JSON du protocole (K.3, K.4, K.8) | adoptée |
+| [D-009](D-009-commande-match.md) | Commande `palestre match` | adoptée |
+| [D-010](D-010-interface-de-la-vm.md) | Interface de la VM pour l'arène, le banc et le serveur | proposée |
+| [D-011](D-011-messages-json.md) | Les messages JSON du protocole (K.3, K.4, K.8) | adoptée |

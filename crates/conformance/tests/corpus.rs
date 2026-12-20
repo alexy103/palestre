@@ -1,9 +1,14 @@
 //! Tests du banc de conformité lui-même, sans aucune vraie machine : un faux exécuteur (« oracle ») rejoue
 //! exactement ce que chaque cas attend. S'il ne passe pas les 65 cas, c'est le banc qui a un bug.
 
-// Fichier de tests : unwrap/expect/indexation y sont tolérés (sujet §3). `clippy.toml` ne couvre que les
+// Fichier de tests : unwrap/expect/panic/indexation y sont tolérés (sujet §3). `clippy.toml` ne couvre que les
 // fonctions `#[test]`, pas les fonctions utilitaires de ce fichier.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
 
 use std::path::PathBuf;
 
@@ -14,6 +19,30 @@ use conformance::{
 
 fn corpus_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus")
+}
+
+/// Le cas nommé `name` dans le corpus.
+fn case_named(cases: &[Case], name: &str) -> Case {
+    for case in cases {
+        if case.name == name {
+            return case.clone();
+        }
+    }
+    panic!("cas {name} introuvable");
+}
+
+/// Le premier cas dont une exécution commence par un rappel `SENSE`.
+fn first_case_starting_with_sense(cases: &[Case]) -> Case {
+    for case in cases {
+        if let Expectation::Runs(runs) = &case.expectation {
+            for run in runs {
+                if let Some(conformance::ExpectedCall::Sense { .. }) = run.calls.first() {
+                    return case.clone();
+                }
+            }
+        }
+    }
+    panic!("aucun cas ne commence par un SENSE");
 }
 
 fn corpus() -> Vec<Case> {
@@ -64,7 +93,10 @@ impl Executor for Oracle<'_> {
 
         let mut calls = run.calls.as_slice();
         if self.mutation == Mutation::SkipLastCall {
-            calls = calls.split_last().map(|(_, rest)| rest).unwrap_or(calls);
+            // On oublie le dernier rappel.
+            if let Some((_last, rest)) = calls.split_last() {
+                calls = rest;
+            }
         }
         for (i, call) in calls.iter().enumerate() {
             let mut question = call.question();
@@ -114,10 +146,12 @@ fn run_oracle(case: &Case, mutation: Mutation) -> Result<(), Divergence> {
 fn le_corpus_public_compte_65_cas() {
     let cases = corpus();
     assert_eq!(cases.len(), 65);
-    let refusals = cases
-        .iter()
-        .filter(|c| matches!(c.expectation, Expectation::LoadError(_)))
-        .count();
+    let mut refusals = 0;
+    for case in &cases {
+        if let Expectation::LoadError(_) = case.expectation {
+            refusals += 1;
+        }
+    }
     assert_eq!(refusals, 3);
 }
 
@@ -131,10 +165,7 @@ fn l_oracle_passe_tous_les_cas() {
 #[test]
 fn le_banc_detecte_un_gaz_faux() {
     let cases = corpus();
-    let case = cases
-        .iter()
-        .find(|c| c.name == "014-arith-div-by-zero")
-        .unwrap();
+    let case = &case_named(&cases, "014-arith-div-by-zero");
     assert!(matches!(
         run_oracle(case, Mutation::GasPlusOne),
         Err(Divergence::GasUsed {
@@ -148,10 +179,7 @@ fn le_banc_detecte_un_gaz_faux() {
 #[test]
 fn le_banc_detecte_une_memoire_fausse() {
     let cases = corpus();
-    let case = cases
-        .iter()
-        .find(|c| c.name == "014-arith-div-by-zero")
-        .unwrap();
+    let case = &case_named(&cases, "014-arith-div-by-zero");
     assert!(matches!(
         run_oracle(case, Mutation::FlipMemCell),
         Err(Divergence::Mem { cell: 7, .. })
@@ -161,18 +189,7 @@ fn le_banc_detecte_une_memoire_fausse() {
 #[test]
 fn le_banc_detecte_un_rappel_manquant_ou_faux() {
     let cases = corpus();
-    let with_sense = cases
-        .iter()
-        .find(|c| match &c.expectation {
-            Expectation::Runs(runs) => runs.iter().any(|r| {
-                matches!(
-                    r.calls.first(),
-                    Some(conformance::ExpectedCall::Sense { .. })
-                )
-            }),
-            _ => false,
-        })
-        .expect("au moins un cas pose un SENSE");
+    let with_sense = &first_case_starting_with_sense(&cases);
     assert!(matches!(
         run_oracle(with_sense, Mutation::SkipLastCall),
         Err(Divergence::MissingCalls { .. })
@@ -200,10 +217,7 @@ fn le_banc_detecte_un_refus_manquant() {
         }
     }
     let cases = corpus();
-    let case = cases
-        .iter()
-        .find(|c| c.name == "001-header-bad-magic")
-        .unwrap();
+    let case = &case_named(&cases, "001-header-bad-magic");
     assert_eq!(
         replay(&mut AcceptsEverything, case).result,
         Err(Divergence::NotRefused {

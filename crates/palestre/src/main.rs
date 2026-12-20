@@ -4,6 +4,8 @@
 //! Ce crate ne fait qu'appeler les autres : aucune logique métier ici.
 #![forbid(unsafe_code)]
 
+mod play_match;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -39,11 +41,50 @@ enum Command {
     /// Désassemble un `.pbc` en texte lisible.
     Disasm { program: PathBuf },
     /// Joue un match entre deux agents dans l'arène locale.
-    Match { a: PathBuf, b: PathBuf },
+    Match {
+        /// Programme de l'agent A.
+        a: PathBuf,
+        /// Programme de l'agent B.
+        b: PathBuf,
+        /// Fichier de carte (par défaut : la carte 10 × 10 de l'arène).
+        #[arg(long)]
+        map: Option<PathBuf>,
+        /// Graine des tirages de `RAND`.
+        #[arg(long, default_value_t = 7)]
+        seed: u64,
+        /// Afficher la grille tous les N tours (0 : seulement au début et à la fin).
+        #[arg(long, default_value_t = 25)]
+        every: u32,
+    },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+
+    if let Command::Match {
+        a,
+        b,
+        map,
+        seed,
+        every,
+    } = &cli.command
+    {
+        let options = play_match::MatchOptions {
+            agent_a: a,
+            agent_b: b,
+            map: map.as_deref(),
+            seed: *seed,
+            every: *every,
+        };
+        return match play_match::run(&options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("palestre match : {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     let name = match cli.command {
         Command::Exec { .. } => "exec",
         Command::Run { .. } => "run",

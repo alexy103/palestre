@@ -9,19 +9,19 @@ use thiserror::Error;
 use crate::MEM_CELLS;
 use crate::toml::{self, Value};
 
-/// Budget d'une exécution quand `case.toml` ne le précise pas (FORMAT.md).
+/// Budget d'une exécution quand `case.toml` ne le donne pas (FORMAT.md).
 pub const DEFAULT_BUDGET: u16 = 1000;
 
 /// Un cas du corpus, prêt à être rejoué.
 #[derive(Debug, Clone)]
 pub struct Case {
-    /// Nom du répertoire, par exemple `016-gas-exact-exhaustion`.
+    /// Nom du dossier, par exemple `016-gas-exact-exhaustion`.
     pub name: String,
     pub description: String,
     pub category: String,
     /// Clause de la spécification éprouvée, par exemple `B.2`.
     pub clause: String,
-    /// Le programme, octets bruts de `program.pbc`.
+    /// Le programme : les octets de `program.pbc`.
     pub program: Vec<u8>,
     pub expectation: Expectation,
 }
@@ -29,9 +29,9 @@ pub struct Case {
 /// Ce que le cas attend.
 #[derive(Debug, Clone)]
 pub enum Expectation {
-    /// Le chargeur doit refuser le programme avec cette faute (A.2). Aucune exécution.
+    /// Le programme doit être refusé au chargement, avec cette faute (A.2). Aucune exécution.
     LoadError(String),
-    /// Le programme se charge ; chaque exécution a son entrée et son résultat attendu.
+    /// Le programme se charge ; puis une ou plusieurs exécutions, chacune avec son résultat attendu.
     Runs(Vec<ExpectedExec>),
 }
 
@@ -39,22 +39,22 @@ pub enum Expectation {
 #[derive(Debug, Clone)]
 pub struct ExpectedExec {
     pub input: ExecInput,
-    /// Le transcript : chaque rappel que la machine doit poser, dans l'ordre.
+    /// Les rappels que la machine doit poser, dans l'ordre.
     pub calls: Vec<ExpectedCall>,
     pub result: ExpectedResult,
 }
 
-/// L'entrée d'une exécution : un `[[exec]]` de `case.toml`.
+/// L'entrée d'une exécution : un bloc `[[exec]]` de `case.toml`.
 #[derive(Debug, Clone)]
 pub struct ExecInput {
     pub budget: u16,
-    /// Mémoire initiale, rendue dense sur 256 cellules.
+    /// Mémoire de départ, complétée par des zéros jusqu'à 256 cellules.
     pub mem: [i64; MEM_CELLS],
-    /// Réponses aux rappels, dans l'ordre où la machine les pose.
+    /// Les réponses à donner aux rappels, dans l'ordre.
     pub answers: Vec<Answer>,
 }
 
-/// Réponse scriptée à un rappel.
+/// Une réponse prévue par `case.toml` pour un rappel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Sense(i64),
@@ -63,7 +63,7 @@ pub enum Answer {
     Rand(i64),
 }
 
-/// Un rappel attendu, avec la réponse qu'il reçoit.
+/// Un rappel attendu par `expected.json`, avec la réponse qu'il reçoit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExpectedCall {
     Sense { k: i64, answer: SenseAnswer },
@@ -71,14 +71,14 @@ pub enum ExpectedCall {
     Rand { value: i64 },
 }
 
-/// Réponse à un `SENSE` : une valeur, ou une faute que la machine lève.
+/// La réponse à un `SENSE` : une valeur, ou une faute que la machine doit lever.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SenseAnswer {
     Value(i64),
     Fault(String),
 }
 
-/// Une action tentée : son genre (E.4), son argument et son issue.
+/// Une action tentée : son genre (`MOVE`, `TAKE`…), son argument et son issue.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Act {
     pub kind: String,
@@ -86,7 +86,7 @@ pub struct Act {
     pub ok: bool,
 }
 
-/// Le `RESULT` attendu (K.3).
+/// Le résultat attendu d'une exécution (le `RESULT` de K.3).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ExpectedResult {
     pub mem: Vec<i64>,
@@ -96,7 +96,7 @@ pub struct ExpectedResult {
     pub trace: Vec<i64>,
 }
 
-/// Erreur de chargement d'un cas.
+/// Ce qui peut empêcher de charger un cas.
 #[derive(Debug, Error)]
 pub enum CaseError {
     #[error("{path} : {source}")]
@@ -118,66 +118,76 @@ pub enum CaseError {
     Invalid { path: PathBuf, message: String },
 }
 
-// --- expected.json, tel qu'il est écrit ---
+// ----------------------------------------------------------------------
+// `expected.json`, tel qu'il est écrit dans le fichier. `serde_json` remplit ces structures toutes seules grâce à
+// `#[derive(Deserialize)]` ; on les convertit ensuite dans les types ci-dessus.
+// ----------------------------------------------------------------------
 
 #[derive(Deserialize)]
-struct ExpectedFile {
-    executions: Vec<ExpectedFileExec>,
+struct JsonFile {
+    executions: Vec<JsonExecution>,
 }
 
 #[derive(Deserialize)]
-struct ExpectedFileExec {
-    calls: Vec<ExpectedFileCall>,
+struct JsonExecution {
+    calls: Vec<JsonCall>,
     result: ExpectedResult,
 }
 
+/// Un rappel dans `expected.json`. Selon `call` (`"SENSE"`, `"ACT"` ou `"RAND"`), certains champs sont présents
+/// et d'autres non : d'où les `Option`.
 #[derive(Deserialize)]
-#[serde(tag = "call")]
-enum ExpectedFileCall {
-    #[serde(rename = "SENSE")]
-    Sense {
-        k: i64,
-        value: Option<i64>,
-        fault: Option<String>,
-    },
-    #[serde(rename = "ACT")]
-    Act { kind: String, arg: i64, ok: bool },
-    #[serde(rename = "RAND")]
-    Rand { value: i64 },
+struct JsonCall {
+    call: String,
+    k: Option<i64>,
+    value: Option<i64>,
+    fault: Option<String>,
+    kind: Option<String>,
+    arg: Option<i64>,
+    ok: Option<bool>,
 }
 
 impl Case {
-    /// Charge le cas rangé dans le répertoire `dir`.
+    /// Charge le cas rangé dans le dossier `dir`.
     pub fn load(dir: &Path) -> Result<Case, CaseError> {
-        let name = dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-
-        let toml_path = dir.join("case.toml");
-        let text = read_text(&toml_path)?;
-        let doc = toml::parse(&text).map_err(|source| CaseError::Toml {
-            path: toml_path.clone(),
-            source,
-        })?;
-        let invalid = |message: String| CaseError::Invalid {
-            path: toml_path.clone(),
-            message,
+        let name = match dir.file_name() {
+            Some(n) => n.to_string_lossy().to_string(),
+            None => String::new(),
         };
 
-        let description = string_field(&doc, "description").map_err(invalid)?;
-        let category = string_field(&doc, "category").map_err(invalid)?;
-        let clause = string_field(&doc, "clause").map_err(invalid)?;
+        // 1. `case.toml`
+        let toml_path = dir.join("case.toml");
+        let text = read_text(&toml_path)?;
+        let doc = match toml::parse(&text) {
+            Ok(doc) => doc,
+            Err(source) => {
+                return Err(CaseError::Toml {
+                    path: toml_path,
+                    source,
+                });
+            }
+        };
+        let description = string_field(&doc, "description", &toml_path)?;
+        let category = string_field(&doc, "category", &toml_path)?;
+        let clause = string_field(&doc, "clause", &toml_path)?;
 
+        // 2. `program.pbc`
         let program_path = dir.join("program.pbc");
-        let program = fs::read(&program_path).map_err(|source| CaseError::Io {
-            path: program_path,
-            source,
-        })?;
+        let program = match fs::read(&program_path) {
+            Ok(bytes) => bytes,
+            Err(source) => {
+                return Err(CaseError::Io {
+                    path: program_path,
+                    source,
+                });
+            }
+        };
 
+        // 3a. Cas de refus au chargement : `load_error`, et pas d'`expected.json`.
         if let Some(value) = field(&doc, "load_error") {
-            let Value::Str(fault) = value else {
-                return Err(invalid("`load_error` doit être une chaîne".into()));
+            let fault = match value {
+                Value::Str(fault) => fault.clone(),
+                _ => return Err(invalid(&toml_path, "`load_error` doit être un texte")),
             };
             return Ok(Case {
                 name,
@@ -185,50 +195,42 @@ impl Case {
                 category,
                 clause,
                 program,
-                expectation: Expectation::LoadError(fault.clone()),
+                expectation: Expectation::LoadError(fault),
             });
         }
 
-        let inputs = exec_inputs(&doc).map_err(invalid)?;
-
+        // 3b. Sinon : les entrées (`case.toml`) et les résultats attendus (`expected.json`).
+        let inputs = read_exec_inputs(&doc, &toml_path)?;
         let json_path = dir.join("expected.json");
-        let json = read_text(&json_path)?;
-        let expected: ExpectedFile =
-            serde_json::from_str(&json).map_err(|source| CaseError::Json {
-                path: json_path.clone(),
-                source,
-            })?;
-        let invalid_json = |message: String| CaseError::Invalid {
-            path: json_path.clone(),
-            message,
-        };
+        let executions = read_expected_json(&json_path)?;
 
-        if expected.executions.len() != inputs.len() {
-            return Err(invalid_json(format!(
+        if executions.len() != inputs.len() {
+            let message = format!(
                 "{} exécution(s) attendue(s) pour {} `[[exec]]`",
-                expected.executions.len(),
+                executions.len(),
                 inputs.len()
-            )));
+            );
+            return Err(invalid(&json_path, &message));
         }
 
-        let mut runs = Vec::with_capacity(inputs.len());
-        for (input, exec) in inputs.into_iter().zip(expected.executions) {
-            let calls = exec
-                .calls
-                .into_iter()
-                .map(convert_call)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(invalid_json)?;
-            if exec.result.mem.len() != MEM_CELLS {
-                return Err(invalid_json(format!(
+        // On associe chaque entrée à son résultat attendu, dans l'ordre.
+        let mut runs = Vec::new();
+        for (input, execution) in inputs.into_iter().zip(executions) {
+            let mut calls = Vec::new();
+            for json_call in execution.calls {
+                calls.push(convert_call(json_call, &json_path)?);
+            }
+            if execution.result.mem.len() != MEM_CELLS {
+                let message = format!(
                     "`mem` a {} cellules au lieu de {MEM_CELLS}",
-                    exec.result.mem.len()
-                )));
+                    execution.result.mem.len()
+                );
+                return Err(invalid(&json_path, &message));
             }
             runs.push(ExpectedExec {
                 input,
                 calls,
-                result: exec.result,
+                result: execution.result,
             });
         }
 
@@ -243,111 +245,160 @@ impl Case {
     }
 }
 
-/// Charge tous les cas sous `corpus_dir` (un répertoire par nature, puis un par cas), triés par nom.
+/// Charge tous les cas sous `corpus_dir`, triés par nom. Le corpus est rangé en deux niveaux de dossiers :
+/// la nature du cas (`edge/`, `nominal/`), puis un dossier par cas.
 pub fn load_corpus(corpus_dir: &Path) -> Result<Vec<Case>, CaseError> {
-    let mut dirs = Vec::new();
-    for kind in read_dir_sorted(corpus_dir)? {
-        if !kind.is_dir() {
-            continue;
+    let mut cases = Vec::new();
+    for kind_dir in sorted_entries(corpus_dir)? {
+        if !kind_dir.is_dir() {
+            continue; // FORMAT.md, INDEX.md…
         }
-        for dir in read_dir_sorted(&kind)? {
-            if dir.join("case.toml").is_file() {
-                dirs.push(dir);
+        for case_dir in sorted_entries(&kind_dir)? {
+            if case_dir.join("case.toml").is_file() {
+                cases.push(Case::load(&case_dir)?);
             }
         }
     }
-    let mut cases = dirs
-        .iter()
-        .map(|d| Case::load(d))
-        .collect::<Result<Vec<_>, _>>()?;
     cases.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(cases)
 }
 
-fn read_dir_sorted(dir: &Path) -> Result<Vec<PathBuf>, CaseError> {
-    let io = |source| CaseError::Io {
-        path: dir.to_path_buf(),
-        source,
+// ----------------------------------------------------------------------
+// Petites fonctions utilitaires
+// ----------------------------------------------------------------------
+
+/// Construit une erreur « contenu invalide » pour le fichier `path`.
+fn invalid(path: &Path, message: &str) -> CaseError {
+    CaseError::Invalid {
+        path: path.to_path_buf(),
+        message: message.to_string(),
+    }
+}
+
+/// Le contenu d'un dossier, trié par nom.
+fn sorted_entries(dir: &Path) -> Result<Vec<PathBuf>, CaseError> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(source) => {
+            return Err(CaseError::Io {
+                path: dir.to_path_buf(),
+                source,
+            });
+        }
     };
-    let mut paths = fs::read_dir(dir)
-        .map_err(io)?
-        .map(|entry| entry.map(|e| e.path()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(io)?;
+    let mut paths = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => paths.push(entry.path()),
+            Err(source) => {
+                return Err(CaseError::Io {
+                    path: dir.to_path_buf(),
+                    source,
+                });
+            }
+        }
+    }
     paths.sort();
     Ok(paths)
 }
 
 fn read_text(path: &Path) -> Result<String, CaseError> {
-    fs::read_to_string(path).map_err(|source| CaseError::Io {
-        path: path.to_path_buf(),
-        source,
-    })
-}
-
-fn field<'a>(table: &'a [(String, Value)], key: &str) -> Option<&'a Value> {
-    table.iter().find(|(k, _)| k == key).map(|(_, v)| v)
-}
-
-fn string_field(table: &[(String, Value)], key: &str) -> Result<String, String> {
-    match field(table, key) {
-        Some(Value::Str(s)) => Ok(s.clone()),
-        Some(_) => Err(format!("`{key}` doit être une chaîne")),
-        None => Err(format!("`{key}` manquant")),
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(source) => Err(CaseError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
     }
 }
 
-/// Lit les `[[exec]]` de `case.toml`.
-fn exec_inputs(doc: &[(String, Value)]) -> Result<Vec<ExecInput>, String> {
-    let execs = match field(doc, "exec") {
-        Some(Value::Array(items)) => items.as_slice(),
-        Some(_) => return Err("`exec` doit être un tableau de tables `[[exec]]`".into()),
-        None => return Err("aucun `[[exec]]` ni `load_error`".into()),
-    };
-    execs
-        .iter()
-        .map(|item| match item {
-            Value::Table(table) => exec_input(table),
-            _ => Err("chaque `[[exec]]` doit être une table".into()),
-        })
-        .collect()
+/// La valeur de la clé `key` dans une table, si elle existe.
+fn field<'a>(table: &'a [(String, Value)], key: &str) -> Option<&'a Value> {
+    for (k, v) in table {
+        if k == key {
+            return Some(v);
+        }
+    }
+    None
 }
 
-fn exec_input(table: &[(String, Value)]) -> Result<ExecInput, String> {
+/// Un champ texte obligatoire.
+fn string_field(table: &[(String, Value)], key: &str, path: &Path) -> Result<String, CaseError> {
+    match field(table, key) {
+        Some(Value::Str(text)) => Ok(text.clone()),
+        Some(_) => Err(invalid(path, &format!("`{key}` doit être un texte"))),
+        None => Err(invalid(path, &format!("`{key}` manquant"))),
+    }
+}
+
+// ----------------------------------------------------------------------
+// `case.toml` : les blocs `[[exec]]`
+// ----------------------------------------------------------------------
+
+fn read_exec_inputs(doc: &[(String, Value)], path: &Path) -> Result<Vec<ExecInput>, CaseError> {
+    let items = match field(doc, "exec") {
+        Some(Value::Array(items)) => items,
+        Some(_) => return Err(invalid(path, "`exec` doit être une liste de `[[exec]]`")),
+        None => return Err(invalid(path, "aucun `[[exec]]` ni `load_error`")),
+    };
+    let mut inputs = Vec::new();
+    for item in items {
+        match item {
+            Value::Table(table) => inputs.push(read_exec_input(table, path)?),
+            _ => return Err(invalid(path, "chaque `[[exec]]` doit être une table")),
+        }
+    }
+    Ok(inputs)
+}
+
+/// Un bloc `[[exec]]` : `budget`, `mem` et `answers`, tous facultatifs.
+fn read_exec_input(table: &[(String, Value)], path: &Path) -> Result<ExecInput, CaseError> {
+    // budget : entre 1 et 65535 ; 1000 s'il est absent.
     let budget = match field(table, "budget") {
         None => DEFAULT_BUDGET,
-        Some(Value::Int(n)) => u16::try_from(*n)
-            .ok()
-            .filter(|b| *b >= 1)
-            .ok_or_else(|| format!("`budget` hors de 1..=65535 : {n}"))?,
-        Some(_) => return Err("`budget` doit être un entier".into()),
+        Some(Value::Int(n)) => {
+            if *n < 1 || *n > 65535 {
+                return Err(invalid(path, &format!("`budget` hors de 1..=65535 : {n}")));
+            }
+            *n as u16
+        }
+        Some(_) => return Err(invalid(path, "`budget` doit être un entier")),
     };
 
+    // mem : `{ cellule = valeur, … }`, les autres cellules valent 0.
     let mut mem = [0i64; MEM_CELLS];
     match field(table, "mem") {
         None => {}
         Some(Value::Table(cells)) => {
             for (key, value) in cells {
-                let index: usize = key
-                    .parse()
-                    .map_err(|_| format!("cellule `{key}` : indice invalide"))?;
-                let Value::Int(v) = value else {
-                    return Err(format!("cellule `{key}` : valeur entière attendue"));
+                let index: usize = match key.parse() {
+                    Ok(index) => index,
+                    Err(_) => return Err(invalid(path, &format!("cellule `{key}` invalide"))),
                 };
-                let cell = mem
-                    .get_mut(index)
-                    .ok_or_else(|| format!("cellule `{key}` hors de 0..=255"))?;
-                *cell = *v;
+                let v = match value {
+                    Value::Int(v) => *v,
+                    _ => return Err(invalid(path, &format!("cellule `{key}` : entier attendu"))),
+                };
+                match mem.get_mut(index) {
+                    Some(cell) => *cell = v,
+                    None => return Err(invalid(path, &format!("cellule `{key}` hors de 0..=255"))),
+                }
             }
         }
-        Some(_) => return Err("`mem` doit être une table `{ cellule = valeur }`".into()),
+        Some(_) => return Err(invalid(path, "`mem` doit être une table")),
     }
 
-    let answers = match field(table, "answers") {
-        None => Vec::new(),
-        Some(Value::Array(items)) => items.iter().map(answer).collect::<Result<_, _>>()?,
-        Some(_) => return Err("`answers` doit être un tableau".into()),
-    };
+    // answers : `[{ sense = 0 }, { act = true }, …]`
+    let mut answers = Vec::new();
+    match field(table, "answers") {
+        None => {}
+        Some(Value::Array(items)) => {
+            for item in items {
+                answers.push(read_answer(item, path)?);
+            }
+        }
+        Some(_) => return Err(invalid(path, "`answers` doit être un tableau")),
+    }
 
     Ok(ExecInput {
         budget,
@@ -357,44 +408,68 @@ fn exec_input(table: &[(String, Value)]) -> Result<ExecInput, String> {
 }
 
 /// Une réponse porte exactement une clé : `sense`, `sense_fault`, `act` ou `rand`.
-fn answer(value: &Value) -> Result<Answer, String> {
-    let Value::Table(pairs) = value else {
-        return Err("chaque réponse doit être une table".into());
+fn read_answer(value: &Value, path: &Path) -> Result<Answer, CaseError> {
+    let pairs = match value {
+        Value::Table(pairs) => pairs,
+        _ => return Err(invalid(path, "chaque réponse doit être une table")),
     };
-    match pairs.as_slice() {
-        [(key, v)] => match (key.as_str(), v) {
-            ("sense", Value::Int(n)) => Ok(Answer::Sense(*n)),
-            ("sense_fault", Value::Str(f)) => Ok(Answer::SenseFault(f.clone())),
-            ("act", Value::Bool(b)) => Ok(Answer::Act(*b)),
-            ("rand", Value::Int(n)) => Ok(Answer::Rand(*n)),
-            _ => Err(format!("réponse `{key}` invalide")),
-        },
-        _ => Err("une réponse porte exactement une clé".into()),
+    if pairs.len() != 1 {
+        return Err(invalid(path, "une réponse porte exactement une clé"));
+    }
+    let (key, v) = match pairs.first() {
+        Some(pair) => pair,
+        None => return Err(invalid(path, "réponse vide")),
+    };
+    match (key.as_str(), v) {
+        ("sense", Value::Int(n)) => Ok(Answer::Sense(*n)),
+        ("sense_fault", Value::Str(f)) => Ok(Answer::SenseFault(f.clone())),
+        ("act", Value::Bool(b)) => Ok(Answer::Act(*b)),
+        ("rand", Value::Int(n)) => Ok(Answer::Rand(*n)),
+        _ => Err(invalid(path, &format!("réponse `{key}` invalide"))),
     }
 }
 
-fn convert_call(call: ExpectedFileCall) -> Result<ExpectedCall, String> {
-    match call {
-        ExpectedFileCall::Sense {
-            k,
-            value: Some(v),
-            fault: None,
-        } => Ok(ExpectedCall::Sense {
-            k,
-            answer: SenseAnswer::Value(v),
+// ----------------------------------------------------------------------
+// `expected.json`
+// ----------------------------------------------------------------------
+
+fn read_expected_json(path: &Path) -> Result<Vec<JsonExecution>, CaseError> {
+    let text = read_text(path)?;
+    match serde_json::from_str::<JsonFile>(&text) {
+        Ok(file) => Ok(file.executions),
+        Err(source) => Err(CaseError::Json {
+            path: path.to_path_buf(),
+            source,
         }),
-        ExpectedFileCall::Sense {
-            k,
-            value: None,
-            fault: Some(f),
-        } => Ok(ExpectedCall::Sense {
-            k,
-            answer: SenseAnswer::Fault(f),
-        }),
-        ExpectedFileCall::Sense { k, .. } => Err(format!(
-            "rappel SENSE {k} : il faut exactement un de `value` ou `fault`"
-        )),
-        ExpectedFileCall::Act { kind, arg, ok } => Ok(ExpectedCall::Act(Act { kind, arg, ok })),
-        ExpectedFileCall::Rand { value } => Ok(ExpectedCall::Rand { value }),
+    }
+}
+
+/// Convertit un rappel de `expected.json` en [`ExpectedCall`], en vérifiant que les bons champs sont là.
+fn convert_call(c: JsonCall, path: &Path) -> Result<ExpectedCall, CaseError> {
+    match c.call.as_str() {
+        "SENSE" => {
+            let k = match c.k {
+                Some(k) => k,
+                None => return Err(invalid(path, "rappel SENSE sans `k`")),
+            };
+            let answer = match (c.value, c.fault) {
+                (Some(v), None) => SenseAnswer::Value(v),
+                (None, Some(f)) => SenseAnswer::Fault(f),
+                _ => {
+                    let message = format!("rappel SENSE {k} : il faut `value` ou `fault`");
+                    return Err(invalid(path, &message));
+                }
+            };
+            Ok(ExpectedCall::Sense { k, answer })
+        }
+        "ACT" => match (c.kind, c.arg, c.ok) {
+            (Some(kind), Some(arg), Some(ok)) => Ok(ExpectedCall::Act(Act { kind, arg, ok })),
+            _ => Err(invalid(path, "rappel ACT incomplet (`kind`, `arg`, `ok`)")),
+        },
+        "RAND" => match c.value {
+            Some(value) => Ok(ExpectedCall::Rand { value }),
+            None => Err(invalid(path, "rappel RAND sans `value`")),
+        },
+        other => Err(invalid(path, &format!("rappel inconnu `{other}`"))),
     }
 }

@@ -80,14 +80,14 @@ pub enum Divergence {
     CallMismatch {
         exec: usize,
         index: usize,
-        expected: CallView,
-        got: CallView,
+        expected: Call,
+        got: Call,
     },
     #[error("exécution {exec} : rappel en trop n°{index} ({got})")]
     ExtraCall {
         exec: usize,
         index: usize,
-        got: CallView,
+        got: Call,
     },
     #[error("exécution {exec} : {got} rappel(s) posé(s) sur {expected} attendu(s)")]
     MissingCalls {
@@ -130,13 +130,10 @@ pub enum Divergence {
     MemLength { exec: usize, got: usize },
 }
 
-/// Un rappel tel qu'on l'affiche dans un rapport (`SENSE 6`, `ACT TAKE 0`, `RAND`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CallView(pub Call);
-
-impl fmt::Display for CallView {
+/// Affichage d'un rappel dans un rapport : `SENSE 6`, `ACT TAKE 0`, `RAND`.
+impl fmt::Display for Call {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.0 {
+        match self {
             Call::Sense { k } => write!(f, "SENSE {k}"),
             Call::Act { kind, arg } => write!(f, "ACT {kind} {arg}"),
             Call::Rand => write!(f, "RAND"),
@@ -167,23 +164,21 @@ pub fn replay(executor: &mut dyn Executor, case: &Case) -> CaseReport {
 
 fn replay_inner(executor: &mut dyn Executor, case: &Case) -> Result<(), Divergence> {
     match &case.expectation {
-        Expectation::LoadError(expected) => {
-            match executor.load(&case.program).map_err(Divergence::Executor)? {
-                Load::Accepted => Err(Divergence::NotRefused {
-                    expected: expected.clone(),
-                }),
-                Load::Refused { fault: None } => Ok(()),
-                Load::Refused { fault: Some(got) } if got == *expected => Ok(()),
-                Load::Refused { fault: Some(got) } => Err(Divergence::WrongLoadFault {
-                    expected: expected.clone(),
-                    got,
-                }),
-            }
-        }
+        Expectation::LoadError(expected) => match load_program(executor, case)? {
+            Load::Accepted => Err(Divergence::NotRefused {
+                expected: expected.clone(),
+            }),
+            Load::Refused { fault: None } => Ok(()),
+            Load::Refused { fault: Some(got) } if got == *expected => Ok(()),
+            Load::Refused { fault: Some(got) } => Err(Divergence::WrongLoadFault {
+                expected: expected.clone(),
+                got,
+            }),
+        },
         Expectation::Runs(runs) => {
             for (exec, run) in runs.iter().enumerate() {
                 // Chaque exécution est indépendante (K.9) : on recharge le programme à chaque fois.
-                match executor.load(&case.program).map_err(Divergence::Executor)? {
+                match load_program(executor, case)? {
                     Load::Accepted => {}
                     Load::Refused { fault } => return Err(Divergence::UnexpectedRefusal { fault }),
                 }
@@ -194,15 +189,24 @@ fn replay_inner(executor: &mut dyn Executor, case: &Case) -> Result<(), Divergen
     }
 }
 
+/// Demande à l'exécuteur de charger le programme du cas.
+fn load_program(executor: &mut dyn Executor, case: &Case) -> Result<Load, Divergence> {
+    match executor.load(&case.program) {
+        Ok(load) => Ok(load),
+        Err(message) => Err(Divergence::Executor(message)),
+    }
+}
+
 fn replay_exec(
     executor: &mut dyn Executor,
     exec: usize,
     run: &ExpectedExec,
 ) -> Result<(), Divergence> {
     let mut env = ScriptedEnv::new(exec, run);
-    let outcome = executor
-        .exec(&run.input.mem, run.input.budget, &mut env)
-        .map_err(Divergence::Executor)?;
+    let outcome = match executor.exec(&run.input.mem, run.input.budget, &mut env) {
+        Ok(outcome) => outcome,
+        Err(message) => return Err(Divergence::Executor(message)),
+    };
 
     // Ordre de FORMAT.md : rappels, gas_used, fault, act, trace, puis mem.
     env.finish()?;
@@ -241,13 +245,15 @@ fn replay_exec(
             got: outcome.mem.len(),
         });
     }
-    for (cell, (got, want)) in outcome.mem.iter().zip(&expected.mem).enumerate() {
+    for cell in 0..MEM_CELLS {
+        let got = outcome.mem.get(cell).copied().unwrap_or(0);
+        let want = expected.mem.get(cell).copied().unwrap_or(0);
         if got != want {
             return Err(Divergence::Mem {
                 exec,
                 cell,
-                expected: *want,
-                got: *got,
+                expected: want,
+                got,
             });
         }
     }
@@ -307,7 +313,7 @@ impl Environment for ScriptedEnv<'_> {
             None => self.record(Divergence::ExtraCall {
                 exec: self.exec,
                 index,
-                got: CallView(call.clone()),
+                got: call.clone(),
             }),
             Some(expected) => {
                 let wanted = expected.question();
@@ -315,8 +321,8 @@ impl Environment for ScriptedEnv<'_> {
                     self.record(Divergence::CallMismatch {
                         exec: self.exec,
                         index,
-                        expected: CallView(wanted),
-                        got: CallView(call.clone()),
+                        expected: wanted,
+                        got: call.clone(),
                     });
                 }
             }

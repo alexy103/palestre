@@ -27,6 +27,7 @@ cargo build --release
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
+cargo run -p arena --example demo   # match de démonstration (agents de test en Rust)
 
 palestre exec --listen 127.0.0.1:9000
 palestre run agent.pbc
