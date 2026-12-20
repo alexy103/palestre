@@ -36,3 +36,4 @@ On ne réécrit pas une décision : on la passe en `révisée` ou `abandonnée` 
 | [D-010](D-010-interface-de-la-vm.md) | Interface de la VM pour l'arène, le banc et le serveur | proposée |
 | [D-011](D-011-messages-json.md) | Les messages JSON du protocole (K.3, K.4, K.8) | adoptée |
 | [D-012](D-012-sessions.md) | Les sessions d'une connexion (K.4, K.7) | adoptée |
+| [D-013](D-013-rappels-au-client.md) | Les rappels au client (`remote_env`) | adoptée |
