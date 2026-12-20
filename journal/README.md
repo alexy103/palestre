@@ -29,3 +29,4 @@ On ne réécrit pas une décision : on la passe en `révisée` ou `abandonnée` 
 | [D-003](D-003-banc-de-conformite.md) | Banc de conformité sur le corpus | adoptée |
 | [D-007](D-007-architecture-du-serveur.md) | Architecture du serveur d'exécution (`exec`) | adoptée |
 | [D-008](D-008-trame-du-protocole.md) | La trame du protocole d'exécution (K.2) | adoptée |
+| [D-009](D-009-messages-json.md) | Les messages JSON du protocole (K.3, K.4, K.8) | adoptée |
