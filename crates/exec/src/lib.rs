@@ -17,3 +17,4 @@ pub mod digest;
 pub mod error;
 pub mod frame;
 pub mod message;
+pub mod remote_env;
