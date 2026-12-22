@@ -80,10 +80,87 @@ D-007, et recommandé l'option 1 : c'est la forme que les trois prises attendent
 l'état de la VM entre deux rappels. Elle suggère que la VM définisse son propre trait d'environnement, et que chaque
 utilisateur écrive son adaptateur de son côté (Alexy pour l'arène, `match` et le banc, Gobigan pour le serveur).
 
+**Complément sur l'exécution (2026-12-22, avec Riad).** L'IA a relu les trois prises et la branche du serveur (D-013),
+puis proposé la signature de la section 4. Elle a compilé hors du dépôt un adaptateur pour l'arène et un pour le banc :
+les deux tiennent en quelques lignes. Elle a aussi relevé :
+
+- une référence inexacte en section 1 : ce n'est pas K.6 qui dit que la VM lève `BadAction` et `AlreadyActed`, mais
+  B.3 et E.4 ;
+- la question laissée ouverte par D-013 (un rappel peut-il échouer ?), pour laquelle elle recommande de garder des
+  rappels qui n'échouent pas ;
+- deux cas que ni la spécification ni le corpus public ne tranchent : un `SENSE` ou un `RAND` sur une pile pleine, et
+  un `ACT` qui mérite plusieurs fautes à la fois.
+
 ## 4. Ce que nous avons décidé, et pourquoi
 
-_À compléter par Riad (exécution) et Florian (chargement)._
+### Exécution (Riad)
+
+**Option 1 : la VM appelle l'environnement.** Voici ce que `vm` expose :
+
+```rust
+pub enum ActionKind { Move, Take, Drop, Eat }   // name() rend "MOVE", "TAKE", "DROP", "EAT"
+
+pub struct BadSensor;                           // réponse « capteur inconnu »
+
+pub trait Environment {
+    fn sense(&mut self, k: u8) -> Result<i64, BadSensor>;
+    fn act(&mut self, kind: ActionKind, arg: i64) -> bool;
+    fn rand(&mut self) -> i64;
+}
+
+pub struct TurnResult {
+    pub gas_used: u64,
+    pub fault: Option<Fault>,                   // None : le tour s'est fini par HALT
+    pub trace: Vec<i64>,
+}
+
+pub fn run_turn(
+    program: &Program,
+    mem: &mut [i64; MEM_CELLS],
+    gas_budget: u16,
+    env: &mut dyn Environment,
+) -> TurnResult
+```
+
+- **Une fonction, pas un objet à garder** : la pile, la pile d'appels et `pc` repartent de zéro à chaque tour (B.1).
+  Seule la mémoire persiste, et c'est l'appelant qui la possède. Le programme est emprunté, donc réutilisable.
+- **Mémoire modifiée en place** : sur une faute, les écritures déjà faites restent (FORMAT.md). La VM ne restaure rien.
+- **Les rappels n'échouent pas**, sauf `BadSensor`. C'est la réponse à la question de D-013 : une coupure réseau
+  regarde le serveur, pas la VM. `RemoteEnv` répond des valeurs neutres, le gaz borne la fin du tour (65535 au plus),
+  puis le serveur jette le résultat. L'arène et le banc n'ont ainsi pas à gérer une erreur qui n'existe pas chez eux.
+- **Trace** : le tampon est réservé avant la boucle, avec `gas_budget` places. `TRACE` coûte 1, il ne peut donc pas
+  déborder (B.3), et la boucle n'alloue jamais.
+- **Action tentée** : non rendue, l'environnement l'a vue passer. `BadAction` et `AlreadyActed` sont levées par la VM
+  sans appeler l'environnement (B.3, E.4).
+
+**Les fautes.** Un seul `enum Fault` à 16 variants, avec `name()` qui rend la chaîne exacte de B.5. Tout le monde
+l'utilise sous le nom `vm::Fault`. `run_turn` ne rend jamais `BadHeader`, qui est une erreur de chargement (B.5).
+_À confirmer avec Florian_ : le déclarer dans `pbc`, et `vm` le réexporte. `pbc` ne peut pas dépendre de `vm` (D-001),
+et il a besoin de `BadHeader`, puis de `BadOpcode` et `Truncated` s'il décode les instructions.
+
+**Interprétations** (la spécification ne tranche pas, aucun cas public ne les teste) :
+
+- `SENSE` ou `RAND` sur une pile pleine : `StackOverflow` **sans** poser la question. La réponse ne servirait à rien,
+  et la suite des rappels fait partie du résultat (K.5).
+- `ACT` : `BadAction`, puis `AlreadyActed`, puis `StackUnderflow`. On regarde d'abord l'instruction, puis l'état du
+  tour, puis la pile.
+
+### Chargement (Florian)
+
+_À compléter par Florian._ L'exécution a besoin d'un type `Program` qui donne accès au code et aux constantes ; le
+serveur a besoin de `code_len` pour `SESSION` (K.3).
 
 ## 5. Ce qui nous ferait changer d'avis
 
-_À compléter._
+Pour l'exécution (Riad) :
+
+- Si un cas caché, l'enseignant ou un autre groupe à J4 contredit une des deux interprétations de la section 4 : on
+  change l'ordre des vérifications dans la VM, sans toucher à l'interface.
+- Si finir le tour après une coupure réseau devient gênant, ou si la version 2 ajoute un rappel qui peut échouer : les
+  rappels rendraient une erreur et la VM s'arrêterait aussitôt.
+- Si réserver la trace à chaque tour pèse dans les mesures (`criterion`) : l'appelant fournirait un tampon réutilisé
+  d'un tour à l'autre.
+- Si convertir les `ActionKind` de `vm` et d'`arena` devient pénible : `arena` reprendrait ceux de `vm`, dont elle a
+  déjà le droit de dépendre.
+
+_À compléter par Florian pour le chargement._
