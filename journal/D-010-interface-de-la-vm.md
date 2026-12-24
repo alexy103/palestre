@@ -1,7 +1,7 @@
 # D-010 — Interface de la VM pour l'arène, le banc de tests et le serveur
 
 - **Date** : 2026-12-19
-- **Auteurs** : Alexy (D) ; à compléter par Riad (B) et Florian (A)
+- **Auteurs** : Alexy (D), Riad (B), Florian (A)
 - **Statut** : proposée
 - **Commits** : —
 
@@ -91,6 +91,22 @@ les deux tiennent en quelques lignes. Elle a aussi relevé :
 - deux cas que ni la spécification ni le corpus public ne tranchent : un `SENSE` ou un `RAND` sur une pile pleine, et
   un `ACT` qui mérite plusieurs fautes à la fois.
 
+**Complément sur le chargement (2026-12-24, avec Florian).** L'IA a relu A.1 à A.3, B.2, B.5, la proposition de Riad
+ci-dessous et la table de sessions du serveur (D-012). Elle a proposé :
+
+- d'accepter que `Fault` soit déclaré dans `pbc` : c'est le seul crate que `vm`, `exec` et `arena` voient tous
+  (D-001), et `pbc` lève lui-même quatre de ses chaînes (`BadHeader` au chargement ; `PcOutOfRange`, `BadOpcode`,
+  `Truncated` au décodage) ;
+- un chargeur `load(&[u8]) -> Result<Program, LoadError>`, où `LoadError` dit *quelle* règle de A.1 est violée, mais
+  ne se convertit qu'en `Fault::BadHeader` ;
+- de **ne pas** découper le code en liste d'instructions au chargement, mais de décoder à la demande, à un `pc` donné :
+  A.3 autorise un saut au milieu d'un opérande, une liste faite d'avance ne contiendrait pas cette instruction-là ;
+- de vérifier la taille totale du fichier **avant** de réserver la table des constantes et le code : chaque `Vec` est
+  alors borné par la taille de l'entrée elle-même, jamais par un champ lu dans le fichier (A.2).
+
+Elle a relevé que l'ordre des vérifications de l'en-tête n'est pas observable : toutes donnent `BadHeader`, une seule
+chaîne. En revanche l'ordre des fautes du décodage l'est (B.2, étapes 1 à 3) et doit être respecté.
+
 ## 4. Ce que nous avons décidé, et pourquoi
 
 ### Exécution (Riad)
@@ -147,8 +163,65 @@ et il a besoin de `BadHeader`, puis de `BadOpcode` et `Truncated` s'il décode l
 
 ### Chargement (Florian)
 
-_À compléter par Florian._ L'exécution a besoin d'un type `Program` qui donne accès au code et aux constantes ; le
-serveur a besoin de `code_len` pour `SESSION` (K.3).
+**Les fautes sont déclarées dans `pbc`** : réponse au point laissé à confirmer ci-dessus. `pbc` déclare
+`enum Fault` (16 variants, `name()` rend la chaîne exacte de B.5) et `vm` le réexporte : tout le monde continue
+d'écrire `vm::Fault`. Le placer dans `vm` obligerait `pbc` à dépendre de `vm`, ce que D-001 interdit.
+
+**Charger un programme (A.1, A.2).** Voici ce que `pbc` expose :
+
+```rust
+pub struct Program { /* champs privés : constantes et code */ }
+
+impl Program {
+    pub fn code(&self) -> &[u8];                 // les octets d'instructions, code_len de long
+    pub fn code_len(&self) -> usize;             // 1..=65535 ; le serveur le rend dans SESSION (K.3)
+    pub fn constant(&self, k: i64) -> Option<i64>; // None si k < 0 ou k >= const_count : la VM lève BadConst
+}
+
+pub enum LoadError { /* la règle de A.1 violée : magic, version, flags, const_count, code_len, taille */ }
+
+impl LoadError {
+    pub fn fault(&self) -> Fault;                // toujours Fault::BadHeader (A.2)
+}
+
+pub fn load(bytes: &[u8]) -> Result<Program, LoadError>
+```
+
+- **Un `Program` est toujours valide** : ses champs sont privés et `load` est le seul moyen d'en obtenir un. La VM
+  n'a donc jamais à revérifier l'en-tête, et `run_turn(&Program, …)` ne peut pas recevoir un programme cassé.
+- **Réutilisable** : `run_turn` l'emprunte, le banc et le serveur l'exécutent autant de fois qu'ils veulent ; le
+  serveur le range tel quel dans sa table de sessions (D-012), qui ne regarde jamais dedans.
+- **`constant` prend un `i64`** : `CONST k` y passe son `u16`, `CONSTX` la valeur dépilée, qui peut être négative
+  (B.3). Une seule fonction couvre les deux cas, et rend `None` au lieu de paniquer.
+- **`LoadError` détaille, `Fault` tranche** : pour la spécification, il n'y a qu'une chaîne (`BadHeader`) ; pour nous,
+  savoir que c'est le `code_len` qui est faux fait gagner du temps en débogage et rend les tests lisibles. Le banc
+  compare `fault().name()` à `load_error` ; le serveur répond `bad_program` sans regarder le détail (K.8).
+- **Pas d'allocation non bornée (A.2)** : `load` lit `const_count` et `code_len`, calcule la taille exacte que le
+  fichier devrait avoir et la compare à `bytes.len()` **avant** de réserver quoi que ce soit. Un fichier qui annonce
+  65535 octets de code mais n'en contient que 3 est refusé sans rien réserver.
+- **L'empreinte `pbc_sha256`** de `SESSION` se calcule sur les octets reçus, côté serveur : elle ne regarde pas le
+  contenu du programme, `pbc` n'a pas à la fournir.
+
+**Décoder une instruction (B.2, étapes 1 à 3).** Le code n'est **pas** découpé en liste au chargement (A.3 : un saut
+peut atterrir au milieu d'un opérande). La VM décode à chaque pas, au `pc` courant :
+
+```rust
+pub enum Instruction { Halt, Const(u16), PushI16(i16), Drop, /* … */ Jmp(i16), /* … */ Trace }
+
+impl Instruction {
+    pub fn size(&self) -> usize;                 // 1, 2 ou 3 octets : de quoi avancer pc (étape 6)
+}
+
+pub fn decode(code: &[u8], pc: usize) -> Result<Instruction, Fault>
+```
+
+- `decode` rend les trois fautes des étapes 1 à 3, **dans cet ordre** : `PcOutOfRange` si `pc >= code_len`, puis
+  `BadOpcode`, puis `Truncated` si l'opérande dépasse la fin du code. Un octet inconnu en dernière position donne donc
+  `BadOpcode`, pas `Truncated`.
+- Les opérandes sont lus en gros-boutiste (§0), `i16` et `u16` selon la table de B.3.
+- Le même `decode` servira au désassembleur (`palestre disasm`).
+- _À confirmer avec Riad_ : le **gaz** de chaque instruction (annexe D) reste dans `vm`. Si on préfère une seule table
+  à un seul endroit pour la version 2 (H.2), une méthode `Instruction::gas()` dans `pbc` est l'autre place naturelle.
 
 ## 5. Ce qui nous ferait changer d'avis
 
@@ -163,4 +236,13 @@ Pour l'exécution (Riad) :
 - Si convertir les `ActionKind` de `vm` et d'`arena` devient pénible : `arena` reprendrait ceux de `vm`, dont elle a
   déjà le droit de dépendre.
 
-_À compléter par Florian pour le chargement._
+Pour le chargement (Florian) :
+
+- Si la version 2 change l'en-tête (nouveau champ, `flags` non nul autorisé, autre borne) : seul `load` change, et
+  `LoadError` gagne un variant ; ni la VM ni le serveur ne bougent, ils ne voient que `Program` et `BadHeader`.
+- Si décoder à chaque pas pèse dans les mesures (`criterion`) : on décoderait une fois au chargement, mais **à chaque
+  octet** du code et non à chaque frontière d'instruction, pour rester juste quand un saut tombe dans un opérande
+  (A.3). L'interface de `Program` ne changerait pas.
+- Si le détail de `LoadError` ne sert à personne en pratique : on le réduirait à `Fault::BadHeader` seul.
+- Si avoir dans `pbc` des fautes qu'il ne lève jamais (`DivByZero`, `OutOfGas`…) gêne la lecture : `pbc` garderait ses
+  quatre fautes dans son propre type, et `vm` ferait la conversion.
