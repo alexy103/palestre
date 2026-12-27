@@ -1,9 +1,9 @@
-//! Pourquoi un rappel au client a échoué, et ce que le serveur doit en faire (D-013).
+//! Pourquoi un échange avec le client a échoué, et ce que le serveur doit en faire (D-013, D-015).
 
 use crate::error::{ErrorCode, ProtocolError};
 use crate::frame::FrameError;
 
-/// La cause de l'échec d'un rappel. Dans tous les cas, aucun `RESULT` n'est émis (K.6).
+/// La cause de l'échec d'une requête ou d'un rappel. Dans tous les cas, aucun `RESULT` n'est émis (K.6).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
     /// Connexion coupée ou panne réseau : fermer **sans** `ERROR` (K.8).

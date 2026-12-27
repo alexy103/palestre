@@ -37,3 +37,4 @@ On ne réécrit pas une décision : on la passe en `révisée` ou `abandonnée` 
 | [D-011](D-011-messages-json.md) | Les messages JSON du protocole (K.3, K.4, K.8) | adoptée |
 | [D-012](D-012-sessions.md) | Les sessions d'une connexion (K.4, K.7) | adoptée |
 | [D-013](D-013-rappels-au-client.md) | Les rappels au client (`remote_env`) | adoptée |
+| [D-015](D-015-connexion-et-gestionnaires.md) | La connexion et ses gestionnaires (K.4) | adoptée |

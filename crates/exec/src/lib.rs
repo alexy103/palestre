@@ -15,6 +15,9 @@
 pub mod connection;
 pub mod digest;
 pub mod error;
+pub mod failure;
 pub mod frame;
+pub mod machine;
 pub mod message;
 pub mod remote_env;
+pub mod wire;

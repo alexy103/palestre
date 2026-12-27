@@ -8,15 +8,14 @@
 //! cause, et le serveur n'émet aucun `RESULT` (K.6).
 
 mod exchange;
-mod failure;
 
 #[cfg(test)]
 mod tests;
 
 use std::io::{Read, Write};
 
+pub use crate::failure::Failure;
 use exchange::ask;
-pub use failure::Failure;
 
 use crate::frame::FrameKind;
 use crate::message::{Act, ActRecord, Acted, Drew, Rand, Sense, SenseAnswer, Sensed, sense_answer};
