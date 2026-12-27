@@ -3,7 +3,7 @@
 - **Date** : 2026-12-27
 - **Auteurs** : Gobigan (C)
 - **Statut** : adoptée
-- **Commits** : b13955c
+- **Commits** : 4ba7fa4
 
 ## 1. Contexte
 
