@@ -4,7 +4,7 @@ use pbc::{Fault, Instruction, Program, decode};
 
 use crate::MEM_CELLS;
 use crate::arith;
-use crate::environment::Environment;
+use crate::environment::{ActionKind, BadSensor, Environment};
 use crate::gas::gas_cost;
 use crate::jump::{CallStack, absolute_target, relative_target};
 use crate::memory::{read_cell, write_cell};
@@ -27,6 +27,9 @@ struct Turn {
     calls: CallStack,
     pc: usize,
     gas_left: u16,
+    /// Un `ACT` a déjà eu lieu dans ce tour, réussi ou non (E.4).
+    acted: bool,
+    trace: Vec<i64>,
 }
 
 impl Turn {
@@ -37,6 +40,10 @@ impl Turn {
             calls: CallStack::new(),
             pc: 0,
             gas_left: gas_budget,
+            acted: false,
+            // Seule allocation du tour, faite avant la boucle. TRACE coûte 1 : il y a au plus `gas_budget` valeurs,
+            // donc le tampon ne grandit jamais (B.3).
+            trace: Vec::with_capacity(usize::from(gas_budget)),
         }
     }
 }
@@ -59,14 +66,14 @@ pub fn run_turn(
     program: &Program,
     mem: &mut [i64; MEM_CELLS],
     gas_budget: u16,
-    _env: &mut dyn Environment,
+    env: &mut dyn Environment,
 ) -> TurnResult {
     let mut turn = Turn::new(gas_budget);
 
     // La boucle s'arrête toujours : seul HALT est gratuit, et il termine le tour. Toute autre instruction consomme
     // du gaz, donc on finit au pire par OutOfGas.
     let fault = loop {
-        match step(&mut turn, program, mem) {
+        match step(&mut turn, program, mem, env) {
             Ok(true) => {}
             Ok(false) => break None,
             Err(fault) => break Some(fault),
@@ -76,18 +83,23 @@ pub fn run_turn(
     TurnResult {
         gas_used: u64::from(gas_budget - turn.gas_left),
         fault,
-        trace: Vec::new(), // TRACE arrive à une étape suivante (D-017)
+        trace: turn.trace,
     }
 }
 
 /// Un pas de la machine, dans l'ordre exact de B.2. Rend `false` quand le tour est fini (`HALT`).
-fn step(turn: &mut Turn, program: &Program, mem: &mut [i64; MEM_CELLS]) -> Result<bool, Fault> {
+fn step(
+    turn: &mut Turn,
+    program: &Program,
+    mem: &mut [i64; MEM_CELLS],
+    env: &mut dyn Environment,
+) -> Result<bool, Fault> {
     // Étapes 1 à 3 : PcOutOfRange, BadOpcode, puis Truncated.
     let instruction = decode(program.code(), turn.pc)?;
     // Étape 4 : le gaz est prélevé avant d'exécuter.
     charge(turn, gas_cost(instruction))?;
     // Étape 5 : une faute levée ici a déjà consommé son gaz.
-    let next = execute(turn, program, mem, instruction)?;
+    let next = execute(turn, program, mem, env, instruction)?;
     // Étape 6 : pc avance de la taille de l'instruction, sauf saut réussi.
     match next {
         Next::Continue => turn.pc += instruction.size(),
@@ -111,6 +123,7 @@ fn execute(
     turn: &mut Turn,
     program: &Program,
     mem: &mut [i64; MEM_CELLS],
+    env: &mut dyn Environment,
     instruction: Instruction,
 ) -> Result<Next, Fault> {
     // L'adresse de l'instruction suivante : base des sauts relatifs (B.4) et adresse de retour des appels.
@@ -280,11 +293,51 @@ fn execute(
         // Pas de JUMPDEST exigé à l'adresse de retour (B.4).
         Instruction::Return => return Ok(Next::Jump(turn.calls.pop()?)),
 
-        // PROVISOIRE (D-017) : les autres instructions arrivent aux étapes suivantes. Ce cas disparaîtra à la
-        // dernière, pour que le compilateur signale toute instruction oubliée.
-        _ => return Err(Fault::BadOpcode),
+        // Rappels : la réponse de l'environnement est utilisée tout de suite (D-010, K.6).
+        Instruction::Sense(k) => {
+            require_room(turn)?;
+            match env.sense(k) {
+                Ok(value) => turn.stack.push(value)?,
+                Err(BadSensor) => return Err(Fault::BadSensor),
+            }
+        }
+        Instruction::Rand => {
+            require_room(turn)?;
+            turn.stack.push(env.rand())?;
+        }
+        Instruction::Act(k) => act(turn, env, k)?,
+
+        // Le coût de GAS est déjà prélevé (étape 4) : on empile ce qui reste après lui (B.7).
+        Instruction::Gas => turn.stack.push(i64::from(turn.gas_left))?,
+        Instruction::Trace => {
+            let value = turn.stack.pop()?;
+            // N'alloue pas : la place est réservée dans `Turn::new`.
+            turn.trace.push(value);
+        }
     }
     Ok(Next::Continue)
+}
+
+/// `StackOverflow` si la pile est pleine. Appelée **avant** de poser une question dont la réponse serait empilée : on
+/// ne pose pas une question dont la réponse ne peut pas servir (interprétation de D-010).
+fn require_room(turn: &Turn) -> Result<(), Fault> {
+    if turn.stack.is_full() {
+        return Err(Fault::StackOverflow);
+    }
+    Ok(())
+}
+
+/// `ACT k` : `arg -- ok` (E.4). Les vérifications suivent l'ordre de D-010 : l'instruction (`BadAction`), le tour
+/// (`AlreadyActed`), puis la pile (`StackUnderflow`). L'environnement n'est appelé que si les trois passent.
+fn act(turn: &mut Turn, env: &mut dyn Environment, k: u8) -> Result<(), Fault> {
+    let kind = ActionKind::from_k(k)?;
+    if turn.acted {
+        return Err(Fault::AlreadyActed);
+    }
+    let arg = turn.stack.pop()?;
+    turn.acted = true; // même si l'action échoue : une seule tentative par tour
+    let ok = env.act(kind, arg);
+    turn.stack.push(i64::from(ok))
 }
 
 /// Empile `constants[k]`, ou rend `BadConst` si `k` est hors de la table. Sert à `CONST` et à `CONSTX` (B.3).
@@ -298,9 +351,8 @@ fn push_constant(turn: &mut Turn, program: &Program, k: i64) -> Result<(), Fault
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::environment::{ActionKind, BadSensor};
 
-    /// Un environnement qui refuse d'être appelé : aucune instruction de cette étape ne pose de question.
+    /// Un environnement qui refuse d'être appelé, pour les programmes qui ne posent aucune question.
     struct NoCalls;
 
     impl Environment for NoCalls {
@@ -338,7 +390,16 @@ mod tests {
     fn pushed(constants: &[i64], instruction: Instruction) -> i64 {
         let mut turn = Turn::new(0);
         let program = program(constants, &[0x00]);
-        assert!(execute(&mut turn, &program, &mut [0; MEM_CELLS], instruction).is_ok());
+        assert!(
+            execute(
+                &mut turn,
+                &program,
+                &mut [0; MEM_CELLS],
+                &mut NoCalls,
+                instruction
+            )
+            .is_ok()
+        );
         turn.stack.pop().unwrap()
     }
 
@@ -428,7 +489,13 @@ mod tests {
             turn.stack.push(*value)?;
         }
         let program = program(&[10, 20], &[0x00]);
-        execute(&mut turn, &program, &mut [0; MEM_CELLS], instruction)?;
+        execute(
+            &mut turn,
+            &program,
+            &mut [0; MEM_CELLS],
+            &mut NoCalls,
+            instruction,
+        )?;
 
         let mut after = Vec::new();
         while let Ok(value) = turn.stack.pop() {
@@ -645,7 +712,167 @@ mod tests {
         }
         let program = program(&[], &[0x00]);
         let mut mem = [0; MEM_CELLS];
-        let result = execute(&mut turn, &program, &mut mem, Instruction::Call(100));
+        let result = execute(
+            &mut turn,
+            &program,
+            &mut mem,
+            &mut NoCalls,
+            Instruction::Call(100),
+        );
         assert!(matches!(result, Err(Fault::CallStackOverflow)));
+    }
+
+    /// Un environnement qui note chaque question. Capteur `k` : `100 + k`, inconnu à partir de 14. `RAND` : -9.
+    struct Recorder {
+        calls: Vec<String>,
+        act_answer: bool,
+    }
+
+    impl Environment for Recorder {
+        fn sense(&mut self, k: u8) -> Result<i64, BadSensor> {
+            self.calls.push(format!("SENSE {k}"));
+            if k >= 14 {
+                return Err(BadSensor);
+            }
+            Ok(100 + i64::from(k))
+        }
+        fn act(&mut self, kind: ActionKind, arg: i64) -> bool {
+            self.calls.push(format!("{} {arg}", kind.name()));
+            self.act_answer
+        }
+        fn rand(&mut self) -> i64 {
+            self.calls.push("RAND".to_string());
+            -9
+        }
+    }
+
+    /// Exécute `code` avec un budget de 1000, et rend le résultat et les questions posées.
+    fn run_recorded(code: &[u8], act_answer: bool) -> (TurnResult, Vec<String>) {
+        let mut env = Recorder {
+            calls: Vec::new(),
+            act_answer,
+        };
+        let mut mem = [0; MEM_CELLS];
+        let result = run_turn(&program(&[], code), &mut mem, 1000, &mut env);
+        (result, env.calls)
+    }
+
+    #[test]
+    fn trace_garde_l_ordre_des_valeurs() {
+        // PUSHI16 1, TRACE, PUSHI16 2, TRACE, HALT.
+        let (result, _) = run_recorded(&[0x02, 0, 1, 0xF0, 0x02, 0, 2, 0xF0, 0x00], true);
+        assert_eq!((result.fault, result.trace), (None, vec![1, 2]));
+    }
+
+    #[test]
+    fn la_trace_survit_a_une_faute() {
+        // Le second TRACE trouve une pile vide.
+        let (result, _) = run_recorded(&[0x02, 0, 1, 0xF0, 0xF0], true);
+        assert_eq!(result.fault, Some(Fault::StackUnderflow));
+        assert_eq!(result.trace, vec![1]);
+    }
+
+    #[test]
+    fn gas_empile_le_reste_apres_son_propre_cout() {
+        // L'exemple de B.7 : GAS en pc = 0 avec un budget de 1000 donne 998.
+        let (result, _) = run_recorded(&[0x71, 0xF0, 0x00], true);
+        assert_eq!(result.trace, vec![998]);
+    }
+
+    #[test]
+    fn sense_et_rand_empilent_la_reponse() {
+        // SENSE 7, TRACE, RAND, TRACE, HALT.
+        let (result, calls) = run_recorded(&[0x60, 7, 0xF0, 0x70, 0xF0, 0x00], true);
+        assert_eq!(result.trace, vec![107, -9]);
+        assert_eq!(calls, ["SENSE 7", "RAND"]);
+    }
+
+    #[test]
+    fn un_capteur_inconnu_est_demande_puis_faute() {
+        let (result, calls) = run_recorded(&[0x60, 200, 0x00], true);
+        assert_eq!(result.fault, Some(Fault::BadSensor));
+        assert_eq!(result.gas_used, 8);
+        assert_eq!(calls, ["SENSE 200"]);
+    }
+
+    #[test]
+    fn act_transmet_son_argument_et_empile_son_issue() {
+        // PUSHI16 -5, ACT 2 (DROP), TRACE, HALT.
+        let code = [0x02, 0xFF, 0xFB, 0x61, 2, 0xF0, 0x00];
+        let (success, calls) = run_recorded(&code, true);
+        assert_eq!((success.fault, success.trace), (None, vec![1]));
+        assert_eq!(calls, ["DROP -5"]);
+        let (failure, _) = run_recorded(&code, false);
+        assert_eq!((failure.fault, failure.trace), (None, vec![0]));
+    }
+
+    #[test]
+    fn un_second_act_faute_meme_si_le_premier_a_echoue() {
+        // PUSHI16 0, ACT 0, ACT 0 : l'issue du premier sert d'argument au second.
+        let (result, calls) = run_recorded(&[0x02, 0, 0, 0x61, 0, 0x61, 0], false);
+        assert_eq!(result.fault, Some(Fault::AlreadyActed));
+        assert_eq!(calls, ["MOVE 0"]);
+    }
+
+    #[test]
+    fn les_fautes_de_act_suivent_l_ordre_de_d010() {
+        // Pile vide et genre inconnu : BadAction, sans question.
+        let (result, calls) = run_recorded(&[0x61, 4], true);
+        assert_eq!(result.fault, Some(Fault::BadAction));
+        assert!(calls.is_empty());
+        // Genre connu, pile vide : StackUnderflow, sans question.
+        let (result, calls) = run_recorded(&[0x61, 0], true);
+        assert_eq!(result.fault, Some(Fault::StackUnderflow));
+        assert!(calls.is_empty());
+        // Après un premier ACT dont l'issue est retirée : un genre inconnu passe avant AlreadyActed, qui passe avant
+        // la pile vide.
+        let (result, _) = run_recorded(&[0x02, 0, 0, 0x61, 0, 0x03, 0x61, 4], true);
+        assert_eq!(result.fault, Some(Fault::BadAction));
+        let (result, _) = run_recorded(&[0x02, 0, 0, 0x61, 0, 0x03, 0x61, 0], true);
+        assert_eq!(result.fault, Some(Fault::AlreadyActed));
+    }
+
+    #[test]
+    fn sur_une_pile_pleine_sense_et_rand_ne_posent_pas_de_question() {
+        // Interprétation de D-010. Le dernier cas vérifie qu'ACT, lui, passe : il dépile avant d'empiler (E.4).
+        let full = [0x02, 0, 1].repeat(64);
+        let (result, calls) = run_recorded(&[full.as_slice(), &[0x60, 0]].concat(), true);
+        assert_eq!(result.fault, Some(Fault::StackOverflow));
+        assert!(calls.is_empty());
+        let (result, calls) = run_recorded(&[full.as_slice(), &[0x70]].concat(), true);
+        assert_eq!(result.fault, Some(Fault::StackOverflow));
+        assert!(calls.is_empty());
+        let (result, calls) = run_recorded(&[full.as_slice(), &[0x61, 1, 0x00]].concat(), true);
+        assert_eq!(result.fault, None);
+        assert_eq!(calls, ["TAKE 1"]);
+    }
+
+    #[test]
+    fn l_action_est_de_nouveau_permise_au_tour_suivant() {
+        // PUSHI16 0, ACT 0, HALT, deux fois de suite.
+        let program = program(&[], &[0x02, 0, 0, 0x61, 0, 0x00]);
+        let mut mem = [0; MEM_CELLS];
+        let mut env = Recorder {
+            calls: Vec::new(),
+            act_answer: true,
+        };
+        for _ in 0..2 {
+            let result = run_turn(&program, &mut mem, 1000, &mut env);
+            assert_eq!(result.fault, None);
+        }
+        assert_eq!(env.calls, ["MOVE 0", "MOVE 0"]);
+    }
+
+    #[test]
+    fn le_tampon_de_trace_ne_grandit_jamais() {
+        // JUMPDEST, GAS, TRACE, JMP -6 : trace en boucle jusqu'à épuisement du gaz.
+        let code = [0x43, 0x71, 0xF0, 0x40, 0xFF, 0xFA];
+        let mut turn = Turn::new(1000);
+        let reserved = turn.trace.capacity();
+        let program = program(&[], &code);
+        let mut mem = [0; MEM_CELLS];
+        while let Ok(true) = step(&mut turn, &program, &mut mem, &mut NoCalls) {}
+        assert!(turn.trace.len() > 100);
+        assert_eq!(turn.trace.capacity(), reserved);
     }
 }

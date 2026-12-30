@@ -2,6 +2,8 @@
 //!
 //! La VM ne connaît ni l'arène ni le réseau : l'appelant lui passe un [`Environment`], qui répond tout de suite.
 
+use pbc::Fault;
+
 /// Genre d'action de `ACT k` (E.4), dans l'ordre des valeurs de `k`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionKind {
@@ -12,6 +14,17 @@ pub enum ActionKind {
 }
 
 impl ActionKind {
+    /// Le genre d'action de `ACT k`, ou `BadAction` si `k` est hors de `0..=3` (E.4).
+    pub fn from_k(k: u8) -> Result<ActionKind, Fault> {
+        match k {
+            0 => Ok(ActionKind::Move),
+            1 => Ok(ActionKind::Take),
+            2 => Ok(ActionKind::Drop),
+            3 => Ok(ActionKind::Eat),
+            _ => Err(Fault::BadAction),
+        }
+    }
+
     /// Le nom normatif de l'action (K.3).
     pub fn name(self) -> &'static str {
         match self {
@@ -47,5 +60,15 @@ mod tests {
         assert_eq!(ActionKind::Take.name(), "TAKE");
         assert_eq!(ActionKind::Drop.name(), "DROP");
         assert_eq!(ActionKind::Eat.name(), "EAT");
+    }
+
+    #[test]
+    fn seuls_les_genres_0_a_3_existent() {
+        assert_eq!(ActionKind::from_k(0), Ok(ActionKind::Move));
+        assert_eq!(ActionKind::from_k(1), Ok(ActionKind::Take));
+        assert_eq!(ActionKind::from_k(2), Ok(ActionKind::Drop));
+        assert_eq!(ActionKind::from_k(3), Ok(ActionKind::Eat));
+        assert_eq!(ActionKind::from_k(4), Err(Fault::BadAction));
+        assert_eq!(ActionKind::from_k(255), Err(Fault::BadAction));
     }
 }

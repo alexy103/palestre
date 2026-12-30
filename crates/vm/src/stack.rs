@@ -34,6 +34,11 @@ impl Stack {
         }
     }
 
+    /// `true` si les 64 emplacements sont pris.
+    pub fn is_full(&self) -> bool {
+        self.len == STACK_SIZE
+    }
+
     /// Dépile le sommet, ou rend `StackUnderflow` si la pile est vide.
     pub fn pop(&mut self) -> Result<i64, Fault> {
         if self.len == 0 {
@@ -87,8 +92,10 @@ mod tests {
     fn la_pile_accepte_64_valeurs_et_refuse_la_65e() {
         let mut stack = Stack::new();
         for value in 0..64 {
+            assert!(!stack.is_full());
             assert_eq!(stack.push(value), Ok(()));
         }
+        assert!(stack.is_full());
         assert_eq!(stack.push(64), Err(Fault::StackOverflow));
         // Le refus n'a rien changé : le sommet est toujours la 64e valeur.
         assert_eq!(stack.pop(), Ok(63));
