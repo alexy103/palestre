@@ -3,6 +3,7 @@
 use pbc::{Fault, Instruction, Program, decode};
 
 use crate::MEM_CELLS;
+use crate::arith;
 use crate::environment::Environment;
 use crate::gas::gas_cost;
 use crate::stack::Stack;
@@ -92,19 +93,129 @@ fn charge(turn: &mut Turn, cost: u16) -> Result<(), Fault> {
 fn execute(turn: &mut Turn, program: &Program, instruction: Instruction) -> Result<Next, Fault> {
     match instruction {
         Instruction::Halt => return Ok(Next::Stop),
-        Instruction::Const(k) => match program.constant(i64::from(k)) {
-            Some(value) => turn.stack.push(value)?,
-            None => return Err(Fault::BadConst),
-        },
+
+        // Pile.
+        Instruction::Const(k) => push_constant(turn, program, i64::from(k))?,
         Instruction::PushI16(n) => turn.stack.push(i64::from(n))?,
         Instruction::Drop => {
             turn.stack.pop()?;
         }
+        Instruction::Dup => {
+            let a = turn.stack.pop()?;
+            turn.stack.push(a)?;
+            turn.stack.push(a)?;
+        }
+        Instruction::Swap => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(b)?;
+            turn.stack.push(a)?;
+        }
+        Instruction::Over => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(a)?;
+            turn.stack.push(b)?;
+            turn.stack.push(a)?;
+        }
+        Instruction::Rot => {
+            // a b c -- b c a
+            let (b, c) = turn.stack.pop_two()?;
+            let a = turn.stack.pop()?;
+            turn.stack.push(b)?;
+            turn.stack.push(c)?;
+            turn.stack.push(a)?;
+        }
+        Instruction::ConstX => {
+            let k = turn.stack.pop()?;
+            push_constant(turn, program, k)?;
+        }
+
+        // Arithmétique : enveloppante, un dépassement n'est jamais une faute (§0).
+        Instruction::Add => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(a.wrapping_add(b))?;
+        }
+        Instruction::Sub => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(a.wrapping_sub(b))?;
+        }
+        Instruction::Mul => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(a.wrapping_mul(b))?;
+        }
+        Instruction::Div => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(arith::div(a, b)?)?;
+        }
+        Instruction::Mod => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(arith::modulo(a, b)?)?;
+        }
+        Instruction::Neg => {
+            let a = turn.stack.pop()?;
+            turn.stack.push(a.wrapping_neg())?;
+        }
+
+        // Comparaisons : `i64::from` transforme `true` en 1 et `false` en 0.
+        Instruction::Eq => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(i64::from(a == b))?;
+        }
+        Instruction::Lt => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(i64::from(a < b))?;
+        }
+        Instruction::Gt => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(i64::from(a > b))?;
+        }
+        Instruction::Not => {
+            let a = turn.stack.pop()?;
+            turn.stack.push(i64::from(a == 0))?;
+        }
+
+        // Bit à bit. `BNOT` inverse les 64 bits ; `NOT`, au-dessus, est logique (B.6).
+        Instruction::And => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(a & b)?;
+        }
+        Instruction::Or => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(a | b)?;
+        }
+        Instruction::Xor => {
+            let (a, b) = turn.stack.pop_two()?;
+            turn.stack.push(a ^ b)?;
+        }
+        Instruction::BNot => {
+            let a = turn.stack.pop()?;
+            turn.stack.push(!a)?;
+        }
+        Instruction::Shl => {
+            let (a, n) = turn.stack.pop_two()?;
+            turn.stack.push(arith::shl(a, n))?;
+        }
+        Instruction::Shr => {
+            let (a, n) = turn.stack.pop_two()?;
+            turn.stack.push(arith::shr(a, n))?;
+        }
+        Instruction::Sar => {
+            let (a, n) = turn.stack.pop_two()?;
+            turn.stack.push(arith::sar(a, n))?;
+        }
+
         // PROVISOIRE (D-017) : les autres instructions arrivent aux étapes suivantes. Ce cas disparaîtra à la
         // dernière, pour que le compilateur signale toute instruction oubliée.
         _ => return Err(Fault::BadOpcode),
     }
     Ok(Next::Continue)
+}
+
+/// Empile `constants[k]`, ou rend `BadConst` si `k` est hors de la table. Sert à `CONST` et à `CONSTX` (B.3).
+fn push_constant(turn: &mut Turn, program: &Program, k: i64) -> Result<(), Fault> {
+    match program.constant(k) {
+        Some(value) => turn.stack.push(value),
+        None => Err(Fault::BadConst),
+    }
 }
 
 #[cfg(test)]
@@ -202,9 +313,9 @@ mod tests {
 
     #[test]
     fn le_reliquat_insuffisant_n_est_pas_consomme() {
-        // PUSHI16 1 (1 gaz) puis ADD (2 gaz) avec un budget de 2 : il reste 1, trop peu pour ADD. Ce reliquat n'est
+        // PUSHI16 1 (1 gaz) puis NEG (2 gaz) avec un budget de 2 : il reste 1, trop peu pour NEG. Ce reliquat n'est
         // pas prélevé, le gaz consommé reste donc strictement inférieur au budget (B.2).
-        check(&[], &[0x02, 0, 1, 0x10], 2, 1, Some(Fault::OutOfGas));
+        check(&[], &[0x02, 0, 1, 0x15], 2, 1, Some(Fault::OutOfGas));
     }
 
     #[test]
@@ -234,5 +345,110 @@ mod tests {
         let second = run_turn(&program, &mut mem, 1000, &mut NoCalls);
         assert_eq!(first.fault, None);
         assert_eq!(first, second);
+    }
+
+    /// Exécute une instruction sur une pile qui contient `before` (le sommet est à droite, comme dans B.3) et rend la
+    /// pile obtenue, dans le même ordre. La table de constantes vaut `[10, 20]`.
+    fn apply(before: &[i64], instruction: Instruction) -> Result<Vec<i64>, Fault> {
+        let mut turn = Turn {
+            stack: Stack::new(),
+            pc: 0,
+            gas_left: 0,
+        };
+        for value in before {
+            turn.stack.push(*value)?;
+        }
+        execute(&mut turn, &program(&[10, 20], &[0x00]), instruction)?;
+
+        let mut after = Vec::new();
+        while let Ok(value) = turn.stack.pop() {
+            after.push(value);
+        }
+        after.reverse();
+        Ok(after)
+    }
+
+    #[test]
+    fn les_instructions_de_pile_suivent_la_notation_de_b3() {
+        assert_eq!(apply(&[1], Instruction::Dup), Ok(vec![1, 1]));
+        assert_eq!(apply(&[1, 2], Instruction::Swap), Ok(vec![2, 1]));
+        assert_eq!(apply(&[1, 2], Instruction::Over), Ok(vec![1, 2, 1]));
+        assert_eq!(apply(&[1, 2, 3], Instruction::Rot), Ok(vec![2, 3, 1]));
+    }
+
+    #[test]
+    fn constx_lit_la_table_a_l_index_depile() {
+        assert_eq!(apply(&[1], Instruction::ConstX), Ok(vec![20]));
+        assert_eq!(apply(&[2], Instruction::ConstX), Err(Fault::BadConst));
+        assert_eq!(apply(&[-1], Instruction::ConstX), Err(Fault::BadConst));
+        let empty = apply(&[], Instruction::ConstX);
+        assert_eq!(empty, Err(Fault::StackUnderflow));
+    }
+
+    #[test]
+    fn l_operande_du_sommet_est_a_droite() {
+        // Avec des opérandes différents, un ordre inversé donnerait un autre résultat.
+        assert_eq!(apply(&[7, 2], Instruction::Add), Ok(vec![9]));
+        assert_eq!(apply(&[7, 2], Instruction::Sub), Ok(vec![5]));
+        assert_eq!(apply(&[7, 2], Instruction::Mul), Ok(vec![14]));
+        assert_eq!(apply(&[7, 2], Instruction::Div), Ok(vec![3]));
+        assert_eq!(apply(&[7, 2], Instruction::Mod), Ok(vec![1]));
+        assert_eq!(apply(&[1, 4], Instruction::Shl), Ok(vec![16]));
+        assert_eq!(apply(&[-16, 2], Instruction::Sar), Ok(vec![-4]));
+        assert_eq!(apply(&[-1, 1], Instruction::Shr), Ok(vec![i64::MAX]));
+    }
+
+    #[test]
+    fn l_arithmetique_est_enveloppante() {
+        assert_eq!(apply(&[i64::MAX, 1], Instruction::Add), Ok(vec![i64::MIN]));
+        assert_eq!(apply(&[i64::MIN, 1], Instruction::Sub), Ok(vec![i64::MAX]));
+        assert_eq!(apply(&[i64::MAX, 2], Instruction::Mul), Ok(vec![-2]));
+        assert_eq!(apply(&[i64::MIN], Instruction::Neg), Ok(vec![i64::MIN]));
+        assert_eq!(apply(&[5], Instruction::Neg), Ok(vec![-5]));
+    }
+
+    #[test]
+    fn les_comparaisons_sont_signees_et_rendent_0_ou_1() {
+        assert_eq!(apply(&[3, 3], Instruction::Eq), Ok(vec![1]));
+        assert_eq!(apply(&[3, 4], Instruction::Eq), Ok(vec![0]));
+        assert_eq!(apply(&[-1, 1], Instruction::Lt), Ok(vec![1]));
+        assert_eq!(apply(&[1, 1], Instruction::Lt), Ok(vec![0]));
+        assert_eq!(apply(&[1, -1], Instruction::Gt), Ok(vec![1]));
+        assert_eq!(apply(&[1, 1], Instruction::Gt), Ok(vec![0]));
+    }
+
+    #[test]
+    fn not_est_logique_et_bnot_bit_a_bit() {
+        // Exemples de B.6.
+        assert_eq!(apply(&[0], Instruction::Not), Ok(vec![1]));
+        assert_eq!(apply(&[5], Instruction::Not), Ok(vec![0]));
+        assert_eq!(apply(&[0], Instruction::BNot), Ok(vec![-1]));
+        assert_eq!(apply(&[5], Instruction::BNot), Ok(vec![-6]));
+    }
+
+    #[test]
+    fn and_or_xor_operent_bit_a_bit() {
+        assert_eq!(apply(&[0b1100, 0b1010], Instruction::And), Ok(vec![0b1000]));
+        assert_eq!(apply(&[0b1100, 0b1010], Instruction::Or), Ok(vec![0b1110]));
+        assert_eq!(apply(&[0b1100, 0b1010], Instruction::Xor), Ok(vec![0b0110]));
+    }
+
+    #[test]
+    fn un_operande_manquant_passe_avant_la_division_par_zero() {
+        // La pile ne contient que le diviseur 0 : c'est l'opérande manquant qui est signalé.
+        let result = apply(&[0], Instruction::Div);
+        assert_eq!(result, Err(Fault::StackUnderflow));
+        assert_eq!(apply(&[1, 0], Instruction::Div), Err(Fault::DivByZero));
+        assert_eq!(apply(&[1, 0], Instruction::Mod), Err(Fault::DivByZero));
+    }
+
+    #[test]
+    fn dup_et_over_debordent_sur_une_pile_pleine() {
+        let full = [1; 64];
+        assert_eq!(apply(&full, Instruction::Dup), Err(Fault::StackOverflow));
+        assert_eq!(apply(&full, Instruction::Over), Err(Fault::StackOverflow));
+        // SWAP et ADD n'agrandissent pas la pile : ils passent.
+        assert!(apply(&full, Instruction::Swap).is_ok());
+        assert!(apply(&full, Instruction::Add).is_ok());
     }
 }

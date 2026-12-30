@@ -24,9 +24,11 @@
 //! - `environment.rs` : le trait des rappels et ses types ;
 //! - `stack.rs` : la pile de données ;
 //! - `gas.rs` : le coût de chaque instruction ;
+//! - `arith.rs` : division, reste et décalages ;
 //! - `turn.rs` : la boucle de B.2.
 #![forbid(unsafe_code)]
 
+mod arith;
 mod environment;
 mod gas;
 mod stack;

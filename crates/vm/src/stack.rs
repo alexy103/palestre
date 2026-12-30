@@ -46,6 +46,14 @@ impl Stack {
             None => Err(Fault::StackUnderflow),
         }
     }
+
+    /// Dépile les deux opérandes d'une instruction `a b -- …` et les rend dans l'ordre d'écriture `(a, b)`.
+    /// `b` est au sommet (B.3) : c'est donc lui qui sort en premier.
+    pub fn pop_two(&mut self) -> Result<(i64, i64), Fault> {
+        let b = self.pop()?;
+        let a = self.pop()?;
+        Ok((a, b))
+    }
 }
 
 #[cfg(test)]
@@ -65,6 +73,14 @@ mod tests {
     fn depiler_une_pile_vide_est_un_underflow() {
         let mut stack = Stack::new();
         assert_eq!(stack.pop(), Err(Fault::StackUnderflow));
+    }
+
+    #[test]
+    fn pop_two_rend_le_sommet_en_second() {
+        let mut stack = Stack::new();
+        assert_eq!(stack.push(1), Ok(()));
+        assert_eq!(stack.push(2), Ok(()));
+        assert_eq!(stack.pop_two(), Ok((1, 2)));
     }
 
     #[test]
