@@ -2,8 +2,8 @@
 
 - **Date** : 2026-12-19
 - **Auteurs** : Alexy (D), Riad (B), Florian (A)
-- **Statut** : proposée
-- **Commits** : —
+- **Statut** : adoptée
+- **Commits** : 83559fa, 9162f70, 5b5e1da
 
 ## 1. Contexte
 
@@ -106,6 +106,10 @@ ci-dessous et la table de sessions du serveur (D-012). Elle a proposé :
 
 Elle a relevé que l'ordre des vérifications de l'en-tête n'est pas observable : toutes donnent `BadHeader`, une seule
 chaîne. En revanche l'ordre des fautes du décodage l'est (B.2, étapes 1 à 3) et doit être respecté.
+
+**Complément sur le gaz (2026-12-30, avec Riad).** Florian demandait si le coût des instructions devait vivre dans `vm`
+ou dans `pbc`. L'IA a recommandé `vm`, dans une seule fonction : le gaz relève de l'annexe D, donc du rôle B, et la
+version 2 ne toucherait qu'un endroit. Riad a suivi cette recommandation.
 
 ## 4. Ce que nous avons décidé, et pourquoi
 
@@ -220,8 +224,10 @@ pub fn decode(code: &[u8], pc: usize) -> Result<Instruction, Fault>
   `BadOpcode`, pas `Truncated`.
 - Les opérandes sont lus en gros-boutiste (§0), `i16` et `u16` selon la table de B.3.
 - Le même `decode` servira au désassembleur (`palestre disasm`).
-- _À confirmer avec Riad_ : le **gaz** de chaque instruction (annexe D) reste dans `vm`. Si on préfère une seule table
-  à un seul endroit pour la version 2 (H.2), une méthode `Instruction::gas()` dans `pbc` est l'autre place naturelle.
+- Le **gaz** de chaque instruction (annexe D) reste dans `vm`, dans une seule fonction `gas_cost(instruction)` : `pbc`
+  dit ce qu'est une instruction, `vm` dit ce qu'elle coûte. Son `match` cite chaque instruction, sans cas `_` : si la
+  version 2 (H.2) en ajoute une, le compilateur signale le coût manquant. L'autre place envisagée était une méthode
+  `Instruction::gas()` dans `pbc`.
 
 ## 5. Ce qui nous ferait changer d'avis
 
