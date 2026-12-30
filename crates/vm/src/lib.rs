@@ -25,12 +25,16 @@
 //! - `stack.rs` : la pile de données ;
 //! - `gas.rs` : le coût de chaque instruction ;
 //! - `arith.rs` : division, reste et décalages ;
+//! - `memory.rs` : lire et écrire une cellule ;
+//! - `jump.rs` : cibles de saut et pile d'appels ;
 //! - `turn.rs` : la boucle de B.2.
 #![forbid(unsafe_code)]
 
 mod arith;
 mod environment;
 mod gas;
+mod jump;
+mod memory;
 mod stack;
 mod turn;
 

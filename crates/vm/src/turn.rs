@@ -6,6 +6,8 @@ use crate::MEM_CELLS;
 use crate::arith;
 use crate::environment::Environment;
 use crate::gas::gas_cost;
+use crate::jump::{CallStack, absolute_target, relative_target};
+use crate::memory::{read_cell, write_cell};
 use crate::stack::Stack;
 
 /// Ce que la VM rend à la fin d'un tour (D-010).
@@ -19,17 +21,32 @@ pub struct TurnResult {
     pub trace: Vec<i64>,
 }
 
-/// L'état de la machine pendant un tour. Il est recréé à chaque tour : pile vide et `pc = 0` (B.1).
+/// L'état de la machine pendant un tour. Il est recréé à chaque tour : piles vides et `pc = 0` (B.1).
 struct Turn {
     stack: Stack,
+    calls: CallStack,
     pc: usize,
     gas_left: u16,
+}
+
+impl Turn {
+    /// L'état au début d'un tour.
+    fn new(gas_budget: u16) -> Turn {
+        Turn {
+            stack: Stack::new(),
+            calls: CallStack::new(),
+            pc: 0,
+            gas_left: gas_budget,
+        }
+    }
 }
 
 /// Ce que devient le tour après une instruction réussie.
 enum Next {
     /// Passer à l'instruction suivante.
     Continue,
+    /// Saut réussi : reprendre à cette adresse, déjà vérifiée.
+    Jump(usize),
     /// `HALT` : le tour est fini.
     Stop,
 }
@@ -40,22 +57,18 @@ enum Next {
 /// s'il le veut (D-010, E.2).
 pub fn run_turn(
     program: &Program,
-    _mem: &mut [i64; MEM_CELLS],
+    mem: &mut [i64; MEM_CELLS],
     gas_budget: u16,
     _env: &mut dyn Environment,
 ) -> TurnResult {
-    let mut turn = Turn {
-        stack: Stack::new(),
-        pc: 0,
-        gas_left: gas_budget,
-    };
+    let mut turn = Turn::new(gas_budget);
 
     // La boucle s'arrête toujours : seul HALT est gratuit, et il termine le tour. Toute autre instruction consomme
     // du gaz, donc on finit au pire par OutOfGas.
     let fault = loop {
-        match step(&mut turn, program) {
-            Ok(Next::Continue) => {}
-            Ok(Next::Stop) => break None,
+        match step(&mut turn, program, mem) {
+            Ok(true) => {}
+            Ok(false) => break None,
             Err(fault) => break Some(fault),
         }
     };
@@ -67,17 +80,21 @@ pub fn run_turn(
     }
 }
 
-/// Un pas de la machine, dans l'ordre exact de B.2.
-fn step(turn: &mut Turn, program: &Program) -> Result<Next, Fault> {
+/// Un pas de la machine, dans l'ordre exact de B.2. Rend `false` quand le tour est fini (`HALT`).
+fn step(turn: &mut Turn, program: &Program, mem: &mut [i64; MEM_CELLS]) -> Result<bool, Fault> {
     // Étapes 1 à 3 : PcOutOfRange, BadOpcode, puis Truncated.
     let instruction = decode(program.code(), turn.pc)?;
     // Étape 4 : le gaz est prélevé avant d'exécuter.
     charge(turn, gas_cost(instruction))?;
     // Étape 5 : une faute levée ici a déjà consommé son gaz.
-    let next = execute(turn, program, instruction)?;
-    // Étape 6 : pc avance de la taille de l'instruction.
-    turn.pc += instruction.size();
-    Ok(next)
+    let next = execute(turn, program, mem, instruction)?;
+    // Étape 6 : pc avance de la taille de l'instruction, sauf saut réussi.
+    match next {
+        Next::Continue => turn.pc += instruction.size(),
+        Next::Jump(target) => turn.pc = target,
+        Next::Stop => return Ok(false),
+    }
+    Ok(true)
 }
 
 /// Prélève `cost`. S'il ne reste pas assez de gaz, rend `OutOfGas` sans rien prélever (B.2, « Gaz consommé »).
@@ -90,7 +107,15 @@ fn charge(turn: &mut Turn, cost: u16) -> Result<(), Fault> {
 }
 
 /// Exécute une instruction déjà payée (B.3).
-fn execute(turn: &mut Turn, program: &Program, instruction: Instruction) -> Result<Next, Fault> {
+fn execute(
+    turn: &mut Turn,
+    program: &Program,
+    mem: &mut [i64; MEM_CELLS],
+    instruction: Instruction,
+) -> Result<Next, Fault> {
+    // L'adresse de l'instruction suivante : base des sauts relatifs (B.4) et adresse de retour des appels.
+    let next_pc = turn.pc + instruction.size();
+
     match instruction {
         Instruction::Halt => return Ok(Next::Stop),
 
@@ -203,6 +228,58 @@ fn execute(turn: &mut Turn, program: &Program, instruction: Instruction) -> Resu
             turn.stack.push(arith::sar(a, n))?;
         }
 
+        // Mémoire. Les adresses `u8` de LOAD et STORE sont toujours valides (B.5).
+        Instruction::LoadX => {
+            let addr = turn.stack.pop()?;
+            turn.stack.push(read_cell(mem, addr)?)?;
+        }
+        Instruction::StoreX => {
+            // v addr --  : l'adresse est au sommet.
+            let (value, addr) = turn.stack.pop_two()?;
+            write_cell(mem, addr, value)?;
+        }
+        Instruction::Load(k) => turn.stack.push(read_cell(mem, i64::from(k))?)?,
+        Instruction::Store(k) => {
+            let value = turn.stack.pop()?;
+            write_cell(mem, i64::from(k), value)?;
+        }
+
+        // Sauts. La cible n'est vérifiée que si le saut a lieu (B.4).
+        Instruction::JumpDest => {}
+        Instruction::Jmp(d) => {
+            return Ok(Next::Jump(relative_target(program.code(), next_pc, d)?));
+        }
+        Instruction::Jz(d) => {
+            let condition = turn.stack.pop()?;
+            if condition == 0 {
+                return Ok(Next::Jump(relative_target(program.code(), next_pc, d)?));
+            }
+        }
+        Instruction::Jnz(d) => {
+            let condition = turn.stack.pop()?;
+            if condition != 0 {
+                return Ok(Next::Jump(relative_target(program.code(), next_pc, d)?));
+            }
+        }
+        Instruction::JmpX => {
+            let target = turn.stack.pop()?;
+            return Ok(Next::Jump(absolute_target(program.code(), target)?));
+        }
+
+        // Appels : l'adresse de retour est empilée, puis on saute (B.3). Dans cet ordre, une pile d'appels pleine
+        // passe avant une mauvaise cible.
+        Instruction::Call(d) => {
+            turn.calls.push(next_pc)?;
+            return Ok(Next::Jump(relative_target(program.code(), next_pc, d)?));
+        }
+        Instruction::CallX => {
+            let target = turn.stack.pop()?;
+            turn.calls.push(next_pc)?;
+            return Ok(Next::Jump(absolute_target(program.code(), target)?));
+        }
+        // Pas de JUMPDEST exigé à l'adresse de retour (B.4).
+        Instruction::Return => return Ok(Next::Jump(turn.calls.pop()?)),
+
         // PROVISOIRE (D-017) : les autres instructions arrivent aux étapes suivantes. Ce cas disparaîtra à la
         // dernière, pour que le compilateur signale toute instruction oubliée.
         _ => return Err(Fault::BadOpcode),
@@ -259,13 +336,9 @@ mod tests {
 
     /// Exécute une seule instruction sur une machine neuve et rend la valeur empilée.
     fn pushed(constants: &[i64], instruction: Instruction) -> i64 {
-        let mut turn = Turn {
-            stack: Stack::new(),
-            pc: 0,
-            gas_left: 0,
-        };
+        let mut turn = Turn::new(0);
         let program = program(constants, &[0x00]);
-        assert!(execute(&mut turn, &program, instruction).is_ok());
+        assert!(execute(&mut turn, &program, &mut [0; MEM_CELLS], instruction).is_ok());
         turn.stack.pop().unwrap()
     }
 
@@ -350,15 +423,12 @@ mod tests {
     /// Exécute une instruction sur une pile qui contient `before` (le sommet est à droite, comme dans B.3) et rend la
     /// pile obtenue, dans le même ordre. La table de constantes vaut `[10, 20]`.
     fn apply(before: &[i64], instruction: Instruction) -> Result<Vec<i64>, Fault> {
-        let mut turn = Turn {
-            stack: Stack::new(),
-            pc: 0,
-            gas_left: 0,
-        };
+        let mut turn = Turn::new(0);
         for value in before {
             turn.stack.push(*value)?;
         }
-        execute(&mut turn, &program(&[10, 20], &[0x00]), instruction)?;
+        let program = program(&[10, 20], &[0x00]);
+        execute(&mut turn, &program, &mut [0; MEM_CELLS], instruction)?;
 
         let mut after = Vec::new();
         while let Ok(value) = turn.stack.pop() {
@@ -450,5 +520,132 @@ mod tests {
         // SWAP et ADD n'agrandissent pas la pile : ils passent.
         assert!(apply(&full, Instruction::Swap).is_ok());
         assert!(apply(&full, Instruction::Add).is_ok());
+    }
+
+    /// Exécute `code` avec une mémoire où la cellule 3 vaut 42, et rend la faute et la mémoire finale.
+    fn run_with_memory(code: &[u8]) -> (Option<Fault>, [i64; MEM_CELLS]) {
+        let mut mem = [0; MEM_CELLS];
+        mem[3] = 42;
+        let result = run_turn(&program(&[], code), &mut mem, 1000, &mut NoCalls);
+        (result.fault, mem)
+    }
+
+    #[test]
+    fn load_et_store_copient_une_cellule() {
+        // LOAD 3, STORE 255, LOAD 255, STORE 0, HALT : l'adresse 255 est lue et écrite, l'opérande n'est pas signé.
+        let (fault, mem) = run_with_memory(&[0x32, 3, 0x33, 255, 0x32, 255, 0x33, 0, 0x00]);
+        assert_eq!((fault, mem[255], mem[0]), (None, 42, 42));
+    }
+
+    #[test]
+    fn storex_prend_l_adresse_au_sommet() {
+        // PUSHI16 7, PUSHI16 9, STOREX, HALT : mem[9] = 7, et non mem[7] = 9.
+        let (fault, mem) = run_with_memory(&[0x02, 0, 7, 0x02, 0, 9, 0x31, 0x00]);
+        assert_eq!((fault, mem[9], mem[7]), (None, 7, 0));
+    }
+
+    #[test]
+    fn loadx_lit_l_adresse_depilee() {
+        // PUSHI16 3, LOADX, STORE 0, HALT.
+        let (fault, mem) = run_with_memory(&[0x02, 0, 3, 0x30, 0x33, 0, 0x00]);
+        assert_eq!((fault, mem[0]), (None, 42));
+    }
+
+    #[test]
+    fn une_faute_laisse_les_ecritures_deja_faites() {
+        // LOAD 3, STORE 0, puis LOADX à l'adresse 256.
+        let (fault, mem) = run_with_memory(&[0x32, 3, 0x33, 0, 0x02, 1, 0, 0x30]);
+        assert_eq!((fault, mem[0]), (Some(Fault::OutOfBounds), 42));
+    }
+
+    #[test]
+    fn storex_verifie_ses_operandes_avant_l_adresse() {
+        // Une seule valeur, qui serait une mauvaise adresse : c'est l'opérande manquant qui est signalé.
+        let (fault, _) = run_with_memory(&[0x02, 0xFF, 0xFF, 0x31]);
+        assert_eq!(fault, Some(Fault::StackUnderflow));
+        let (fault, _) = run_with_memory(&[0x02, 0, 1, 0x02, 0xFF, 0xFF, 0x31]);
+        assert_eq!(fault, Some(Fault::OutOfBounds));
+    }
+
+    #[test]
+    fn jmp_saute_par_dessus_le_code_et_execute_le_jumpdest() {
+        // JMP +1 saute le DROP, qui fauterait. Gaz : JMP 2, JUMPDEST 1.
+        check(&[], &[0x40, 0, 1, 0x03, 0x43, 0x00], 1000, 3, None);
+    }
+
+    #[test]
+    fn un_saut_en_arriere_boucle_jusqu_a_outofgas() {
+        // JUMPDEST en 0, JMP -4 en 1 : 3 gaz par tour de boucle.
+        let code = [0x43, 0x40, 0xFF, 0xFC];
+        check(&[], &code, 1000, 1000, Some(Fault::OutOfGas));
+    }
+
+    #[test]
+    fn un_mauvais_saut_consomme_son_gaz() {
+        // La cible est un HALT, pas un JUMPDEST.
+        check(&[], &[0x40, 0, 0, 0x00], 1000, 2, Some(Fault::BadJump));
+    }
+
+    #[test]
+    fn jz_et_jnz_ne_verifient_la_cible_que_s_ils_sautent() {
+        // PUSHI16 c, puis JZ ou JNZ vers une cible invalide (+100), puis HALT.
+        let jz = |c: u8| [0x02, 0, c, 0x41, 0, 100, 0x00];
+        let jnz = |c: u8| [0x02, 0, c, 0x42, 0, 100, 0x00];
+        check(&[], &jz(1), 1000, 3, None);
+        check(&[], &jz(0), 1000, 3, Some(Fault::BadJump));
+        check(&[], &jnz(0), 1000, 3, None);
+        check(&[], &jnz(5), 1000, 3, Some(Fault::BadJump));
+    }
+
+    #[test]
+    fn jmpx_saute_a_une_adresse_absolue() {
+        // PUSHI16 5, JMPX, DROP (sauté), JUMPDEST en 5, HALT. Gaz : 1 + 3 + 1.
+        check(&[], &[0x02, 0, 5, 0x44, 0x03, 0x43, 0x00], 1000, 5, None);
+    }
+
+    #[test]
+    fn on_peut_sauter_au_milieu_d_un_operande() {
+        // PUSHI16 67 en 0 : son dernier octet, en 2, vaut 0x43. JMP -4 en 3 y atterrit (A.3).
+        // Ensuite JUMPDEST en 2, puis de nouveau JMP : on boucle, preuve que le saut a été accepté.
+        let code = [0x02, 0, 0x43, 0x40, 0xFF, 0xFC];
+        check(&[], &code, 10, 10, Some(Fault::OutOfGas));
+    }
+
+    #[test]
+    fn call_puis_return_reprend_apres_l_appel() {
+        // 0: CALL +1 (vers 4), 3: HALT, 4: JUMPDEST, 5: RETURN (vers 3). Gaz : 6 + 1 + 4.
+        // Le HALT en 3 n'est pas un JUMPDEST : RETURN n'en exige pas.
+        check(&[], &[0x50, 0, 1, 0x00, 0x43, 0x51], 1000, 11, None);
+    }
+
+    #[test]
+    fn callx_revient_aussi_apres_l_appel() {
+        // 0: PUSHI16 5, 3: CALLX, 4: HALT, 5: JUMPDEST, 6: RETURN (vers 4). Gaz : 1 + 7 + 1 + 4.
+        check(&[], &[0x02, 0, 5, 0x52, 0x00, 0x43, 0x51], 1000, 13, None);
+    }
+
+    #[test]
+    fn return_sans_appel_est_une_faute() {
+        check(&[], &[0x51], 1000, 4, Some(Fault::CallStackUnderflow));
+    }
+
+    #[test]
+    fn le_17e_appel_imbrique_deborde() {
+        // JUMPDEST en 0, CALL -4 en 1 : la fonction s'appelle elle-même. Chaque passage coûte 1 + 6.
+        let code = [0x43, 0x50, 0xFF, 0xFC];
+        check(&[], &code, 1000, 17 * 7, Some(Fault::CallStackOverflow));
+    }
+
+    #[test]
+    fn une_pile_d_appels_pleine_passe_avant_une_mauvaise_cible() {
+        // L'adresse de retour est empilée avant le saut (B.3).
+        let mut turn = Turn::new(0);
+        for _ in 0..16 {
+            turn.calls.push(0).unwrap();
+        }
+        let program = program(&[], &[0x00]);
+        let mut mem = [0; MEM_CELLS];
+        let result = execute(&mut turn, &program, &mut mem, Instruction::Call(100));
+        assert!(matches!(result, Err(Fault::CallStackOverflow)));
     }
 }
