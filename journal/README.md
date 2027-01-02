@@ -31,5 +31,6 @@ On ne réécrit pas une décision : on la passe en `révisée` ou `abandonnée` 
 | [D-005](D-005-architecture-de-l-arene.md) | Architecture de l'arène et frontière avec la machine | adoptée |
 | [D-006](D-006-agents-pbc-de-demonstration.md) | Agents `.pbc` de démonstration | adoptée |
 | [D-009](D-009-commande-match.md) | Commande `palestre match` | adoptée |
-| [D-010](D-010-interface-de-la-vm.md) | Interface de la VM pour l'arène, le banc et le serveur | proposée |
 | [D-014](D-014-robustesse-du-chargeur.md) | Éprouver la robustesse du chargeur et du décodeur | proposée |
+| [D-010](D-010-interface-de-la-vm.md) | Interface de la VM pour l'arène, le banc et le serveur | adoptée |
+| [D-017](D-017-boucle-d-execution.md) | La boucle d'exécution de la VM | proposée |
