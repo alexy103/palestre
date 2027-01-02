@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod play_match;
+mod vm_machine;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

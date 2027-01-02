@@ -29,7 +29,8 @@ Ne devine jamais une règle : si la spécification ne tranche pas, dis-le.
 
 Les règles propres à un crate sont dans le commentaire `//!` en tête de son `lib.rs` (ou `main.rs`) : lis-le avant d'y
 travailler. Dépendances autorisées : `pbc` → `vm` → `exec` / `arena`. Ne crée pas de dépendance dans l'autre sens.
-`conformance` ne dépend d'aucun crate du projet : les machines s'y branchent par des adaptateurs.
+`conformance` ne dépend d'aucun crate du projet, sauf de `vm` pour ses tests : les machines s'y branchent par des
+adaptateurs (D-018).
 
 ## Interdits (sujet §3) — non négociables
 
