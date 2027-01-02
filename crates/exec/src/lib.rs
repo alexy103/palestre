@@ -11,3 +11,14 @@
 //!   fermée proprement.
 //! - `serde` / `serde_json` restent dans ce crate, jamais dans la boucle de la VM.
 #![forbid(unsafe_code)]
+
+pub mod connection;
+pub mod digest;
+pub mod error;
+pub mod failure;
+pub mod frame;
+pub mod machine;
+pub mod message;
+pub mod remote_env;
+pub mod server;
+pub mod wire;
