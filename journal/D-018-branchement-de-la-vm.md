@@ -3,7 +3,7 @@
 - **Date** : 2027-01-02
 - **Auteurs** : Alexy (D)
 - **Statut** : adoptée
-- **Commits** : —
+- **Commits** : c2c7b98
 
 ## 1. Contexte
 
