@@ -39,3 +39,5 @@ On ne réécrit pas une décision : on la passe en `révisée` ou `abandonnée` 
 | [D-013](D-013-rappels-au-client.md) | Les rappels au client (`remote_env`) | adoptée |
 | [D-015](D-015-connexion-et-gestionnaires.md) | La connexion et ses gestionnaires (K.4) | adoptée |
 | [D-016](D-016-serveur-tcp.md) | Le serveur TCP | adoptée |
+| [D-014](D-014-robustesse-du-chargeur.md) | Éprouver la robustesse du chargeur et du décodeur | proposée |
+| [D-017](D-017-boucle-d-execution.md) | La boucle d'exécution de la VM | proposée |
