@@ -20,6 +20,17 @@ La spécification normative est dans [`docs/SPEC-PBC-v1.md`](docs/SPEC-PBC-v1.md
 
 Le dossier [`corpus/`](corpus/FORMAT.md) contient les cas de test publics du sujet (programmes `.pbc` et résultats attendus).
 
+## Démonstration
+
+Lance la suite de tests, le corpus sur la VM, puis un match entre deux agents `.pbc` :
+
+```bash
+bash demo.sh                                       # Linux, macOS, Git Bash
+powershell -ExecutionPolicy Bypass -File demo.ps1  # Windows
+```
+
+Le match seul : `cargo run -p palestre -- match agents/harvester.pbc agents/idler.pbc`.
+
 ## Commandes
 
 ```bash

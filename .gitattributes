@@ -1,2 +1,4 @@
 # Les programmes du corpus sont binaires : git ne doit jamais toucher à leurs octets.
 *.pbc binary
+# Un script shell avec des fins de ligne Windows ne s'exécute pas sous Linux.
+*.sh text eol=lf

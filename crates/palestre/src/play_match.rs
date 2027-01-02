@@ -6,7 +6,9 @@
 use std::fs;
 use std::path::Path;
 
-use arena::{DEFAULT_MAP, Game, Machine, Map, Rules, World};
+use arena::{DEFAULT_MAP, Game, Map, Rules, World};
+
+use crate::vm_machine::VmMachine;
 
 /// Les options de la commande.
 pub struct MatchOptions<'a> {
@@ -34,30 +36,28 @@ pub fn run(options: &MatchOptions) -> Result<(), String> {
         Err(error) => return Err(format!("carte invalide : {error}")),
     };
 
-    // 2. Les deux programmes.
-    let program_a = read_bytes(options.agent_a)?;
-    let program_b = read_bytes(options.agent_b)?;
+    // 2. Une machine par agent : la VM, avec son programme.
+    let machine_a = load_agent(options.agent_a)?;
+    let machine_b = load_agent(options.agent_b)?;
 
-    // 3. Une machine par agent.
-    let machine_a = machine_from_pbc(&program_a)?;
-    let machine_b = machine_from_pbc(&program_b)?;
-
-    // 4. La partie.
+    // 3. La partie.
     let world = World::new(&map, Rules::default());
-    let mut game = Game::new(world, vec![machine_a, machine_b], options.seed)?;
+    let mut game = Game::new(
+        world,
+        vec![Box::new(machine_a), Box::new(machine_b)],
+        options.seed,
+    )?;
     play_and_print(&mut game, options.every);
     Ok(())
 }
 
-/// Transforme un programme `.pbc` en machine capable de jouer les tours de l'agent.
-///
-/// C'est ici que se branchera la VM du projet (crate `vm`), par un adaptateur vers le trait `arena::Machine`.
-/// Tant qu'elle n'existe pas, la commande s'arrête ici avec un message clair.
-fn machine_from_pbc(_program: &[u8]) -> Result<Box<dyn Machine>, String> {
-    Err(
-        "la VM n'est pas encore branchée : impossible d'exécuter un programme .pbc pour l'instant"
-            .to_string(),
-    )
+/// Lit un fichier `.pbc` et prépare la VM qui jouera les tours de cet agent.
+fn load_agent(path: &Path) -> Result<VmMachine, String> {
+    let bytes = read_bytes(path)?;
+    match VmMachine::from_bytes(&bytes) {
+        Ok(machine) => Ok(machine),
+        Err(error) => Err(format!("{} : programme refusé, {error}", path.display())),
+    }
 }
 
 /// Joue la partie jusqu'au bout en affichant la grille, puis le bilan. Rend le vainqueur (`None` : match nul).
@@ -73,8 +73,19 @@ fn play_and_print(game: &mut Game, every: u32) -> Option<usize> {
 
     for agent in &game.world.agents {
         let state = if agent.alive { "vivant" } else { "mort" };
+        // Le gaz et les fautes de tous les tours de cet agent, lus dans le journal de la partie.
+        let mut gas = 0;
+        let mut faults = 0;
+        for record in &game.log {
+            if record.agent == agent.id {
+                gas += record.gas_used;
+                if record.fault.is_some() {
+                    faults += 1;
+                }
+            }
+        }
         println!(
-            "Agent {} : carried {}, energy {}, {state}",
+            "Agent {} : carried {}, energy {}, {state}, gaz consommé {gas}, fautes {faults}",
             agent.id, agent.carried, agent.energy
         );
     }
@@ -139,21 +150,60 @@ mod tests {
         assert!(error.starts_with("carte invalide"), "{error}");
     }
 
-    #[test]
-    fn sans_vm_la_commande_l_annonce_clairement() {
-        let idler = repo("agents/idler.pbc");
-        let harvester = repo("agents/harvester.pbc");
-        let error = run(&options(&harvester, &idler, None)).unwrap_err();
-        assert!(error.contains("VM"), "{error}");
+    /// Joue une partie complète entre deux programmes et rend la partie terminée.
+    fn play_pbc(agent_a: &str, agent_b: &str, seed: u64) -> Game {
+        let world = World::new(&Map::parse(DEFAULT_MAP).unwrap(), Rules::default());
+        let a = load_agent(&repo(agent_a)).unwrap();
+        let b = load_agent(&repo(agent_b)).unwrap();
+        let mut game = Game::new(world, vec![Box::new(a), Box::new(b)], seed).unwrap();
+        game.play();
+        game
     }
 
     #[test]
-    fn le_deroulement_est_affiche_jusqu_au_vainqueur() {
-        // Avec les agents Rust, en attendant la VM : même match que la démonstration de l'arène.
-        let map = Map::parse(DEFAULT_MAP).unwrap();
-        let world = World::new(&map, Rules::default());
-        let mut game = Game::new(world, vec![Box::new(Harvester), Box::new(Idler)], 7).unwrap();
-        assert_eq!(play_and_print(&mut game, 25), Some(0));
-        assert!(game.is_over());
+    fn les_agents_pbc_jouent_un_match_complet() {
+        let harvester = repo("agents/harvester.pbc");
+        let idler = repo("agents/idler.pbc");
+        assert_eq!(run(&options(&harvester, &idler, None)), Ok(()));
+    }
+
+    #[test]
+    fn les_agents_pbc_jouent_comme_les_agents_rust() {
+        for seed in 0..20 {
+            let pbc = play_pbc("agents/harvester.pbc", "agents/idler.pbc", seed);
+
+            let world = World::new(&Map::parse(DEFAULT_MAP).unwrap(), Rules::default());
+            let mut rust =
+                Game::new(world, vec![Box::new(Harvester), Box::new(Idler)], seed).unwrap();
+            rust.play();
+
+            // Mêmes actions à chaque tour, et même monde à la fin.
+            assert_eq!(pbc.log.len(), rust.log.len(), "graine {seed}");
+            for i in 0..pbc.log.len() {
+                assert_eq!(pbc.log[i].act, rust.log[i].act, "graine {seed}, entrée {i}");
+            }
+            assert_eq!(pbc.world, rust.world, "graine {seed}");
+        }
+    }
+
+    #[test]
+    fn une_faute_de_la_vm_arrive_dans_le_journal_de_l_arene() {
+        // Un programme du corpus qui divise par zéro : il faute à chaque tour, et la partie continue.
+        let game = play_pbc(
+            "corpus/edge/014-arith-div-by-zero/program.pbc",
+            "agents/idler.pbc",
+            7,
+        );
+        assert_eq!(game.log[0].fault.as_deref(), Some("DivByZero"));
+        assert_eq!(game.log[0].gas_used, 9);
+        assert_eq!(game.turn, 100);
+    }
+
+    #[test]
+    fn un_pbc_invalide_donne_une_erreur_lisible() {
+        let idler = repo("agents/idler.pbc");
+        let broken = repo("corpus/edge/001-header-bad-magic/program.pbc");
+        let error = run(&options(&broken, &idler, None)).unwrap_err();
+        assert!(error.contains("BadHeader"), "{error}");
     }
 }

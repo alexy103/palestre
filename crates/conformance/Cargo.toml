@@ -11,5 +11,9 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
+# Pour les tests seulement : le banc lui-même ne dépend d'aucune machine.
+[dev-dependencies]
+vm.workspace = true
+
 [lints]
 workspace = true
